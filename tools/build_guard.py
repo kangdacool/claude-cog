@@ -64,6 +64,11 @@ def open_in_office(out_path):
     빌드도 감사도 렌더도 다 통과했고, 연구자가 「왜 글씨가 2번 적혀있냐」로 발견했다.
     ⚠ 공동편집 중인 문서는 로컬 파일을 잠그지 않을 수 있다 — 그래서 파일 잠금만 보지 않고
        실행 중인 Office 에 «같은 이름의 문서가 열려 있는가»를 COM 으로 묻는다(새 Office 를 띄우지 않는다).
+    ⚠⚠ 재발 2026-10-07(하네스 덱 4쪽 문장 두 번): 이 검사는 빌드 «시작»에만 돈다 — 빌드 도중(재저장·PDF 30초)에
+       연 덱은 못 본다. 그리고 PowerPoint 는 한 번에 하나만 뜨므로 DispatchEx 도 사람의 PowerPoint 에 붙는다 —
+       재저장·PDF 코드가 무조건 Quit 하면 사람의 창을 닫으며 합친 판이 저장될 수 있다. 처방 둘:
+       ① PowerPoint 는 «내가 띄웠을 때만» Quit(office_finalize 반영) ② 빌드 «뒤»에 open_in_office 와
+       같은 장 같은 글 검사(audit_deck_conventions.check_dup_text)를 한 번 더 — 빌더 끝에서 부른다.
     """
     hits = []
     if not os.path.exists(out_path):

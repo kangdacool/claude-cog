@@ -317,6 +317,142 @@ def scan_coined(path):
     return hits
 
 
+def revision_history_rules():
+    """«개정 이력»만 공유한다 — 받는 사람에게 내 편집 과정을 말하는 문장.
+
+    2026-10-27 실측(labmed/newtopic, CCLM 투고 패키지). 보내기 직전 원고·보충·커버레터·체크리스트
+    네 벌을 메타 표현 12종으로 훑었더니 걸린 26건 중 **원고 쪽은 전부 저널이 요구하는 문안**이었다
+    (「entire content of this manuscript」= 저자 기여 양식, 「AI」= TRIPOD+AI·ChAMAI 지침 이름과
+    AI 사용 선언). 즉 `this manuscript`·`AI` 같은 말은 register 에 따라 정상이라 **공유하면 운다**.
+    실제 결함은 전부 체크리스트에 있었고 모양이 하나였다 — 「이 판은 261008 초안을 대체한다」,
+    「범위가 제1저자 요청으로 바뀌었다」, 「이 항목을 전에 답하던 분석이 제외됐다」. 받는 사람에게는
+    근거도 쓸모도 없고 「왜 뺐나」를 묻게 만든다.
+
+    그래서 남기는 것은 **어느 register 에서도 결함인 「개정 이력·작업 흔적」뿐**이다. 판정이 register
+    에 달린 말은 넣지 않았다 — 필요하면 호출자가 `--terms` 로 준다. 「기본 목록 없음」 설계는 그대로고
+    이건 opt-in 이다. rhetoric 이 그랬듯 늘릴 때는 «오탐을 재고» 늘린다.
+
+    이 목록의 실측(2026-10-27): 손으로 고친 «뒤»의 원고·보충·커버레터·체크리스트 네 벌에 **오탐 0**,
+    고치기 «전» 체크리스트에 **4/4**(formerly · replaces the · has been re-answered ·
+    was removed from the study). 늘릴 때는 이 두 수를 다시 재서 적는다.
+    """
+    return {
+        "formerly": "전에는 ~였다 — 받는 사람은 그 전을 모른다",
+        "in the previous version": "이전 판 언급",
+        "in the earlier version": "이전 판 언급",
+        "replaces the": "무엇을 대체한다 = 내 판본 관리",
+        "at the request of": "누가 시켜서 바꿨다",
+        "has been re-answered": "다시 답했다 = 작업 과정",
+        "was removed from the study": "뺐다는 사실 자체를 말한다",
+        "이전 판": "이전 판 언급",
+        "이번 판에서": "판본 관리가 산출물로 샜다",
+        "요청으로 바뀌": "누가 시켜서 바꿨다",
+    }
+
+
+def scan_revision_history(path):
+    """[(location, term, snippet), ...] — 개정 이력이 산출물 표면에 남은 것."""
+    hits = []
+    for loc, text in blocks_of(path):
+        low = text.lower()
+        for term, why in revision_history_rules().items():
+            i = low.find(term.lower())
+            if i >= 0:
+                hits.append((loc, "%s  → %s" % (term, why),
+                             text[max(0, i - 30):i + len(term) + 30].replace("\n", " ")))
+    return hits
+
+
+def abstract_rules():
+    """초록에만 거는 규칙 — «결과가 아닌 문장»(무엇이 상관없는지·무엇을 안 썼는지·독자에게 건네는 말·평가 부사).
+
+    2026-11-21 실측(tetration/lowbase, JAM 투고 직전). 초록 마지막 문장이
+    「The value b=e^{-e}, below which the tower no longer converges, plays no role.」였다.
+    `--terms-file`(36개)과 `--rhetoric` 은 0건으로 통과시켰고, 에이전트 심사 넷과 가독성 읽기도
+    지나쳤다. 연구자가 PDF 를 열자마자 짚었다. 서론에서는 같은 말이 선행 문헌과의 비교라 제 일을
+    하지만, 초록은 «무엇을 증명했는가»만 적는 자리다. 그래서 본문 전체가 아니라 초록에만 건다 —
+    본문에 걸면 「is not used below」 같은 정상 문장에서 운다.
+
+    opt-in(`--abstract`)이고, 걸린 문장은 «지울 후보»다: 결과 문장으로 다시 쓸 수 있으면 다시 쓰고,
+    못 쓰면 초록에서 뺀다. 늘릴 때는 아래 두 수를 다시 재서 적는다.
+    실측(2026-11-21): 고치기 전 `lowbase1_paper` 초록 1/1, 고친 뒤 0. 같은 우산 폴더의 다른 수학
+    원고 초록 셋(EBM 투고본·EBM2·paper1_draft)에서 오탐 0. 초록이 없는 파일(allbases_draft)은
+    「초록을 찾지 못했다」로 걸린다 — 못 본 것을 통과로 세지 않는다.
+
+    ⭐ 2026-11-21 harness-supervisor: 장르 공통으로 올렸다(연구자: 「의학논문도 해당되는 규칙 아닌가」).
+    의학 원고 초록 82편(여러 프로젝트의 manuscript/·submission/ 밑 .md·.docx, 중복 제거)에서 걸린 것
+    1건 — 「…; notably, the cancer-related share … rose」(한 원고). 결과 문장 속 평가 부사라 «지울 후보»로 맞다.
+    그래서 audit.py 가 manuscript·reading(.docx, 초록 없으면 FAIL)과 text(.tex·.md, `--abstract-optional`)에서 자동으로 부른다.
+    ⚠ 아직 안 재 본 것: 의학 초록의 「This study did not assess …」「was not measured」 꼴(목록에 없다 — 넣으면
+    한계를 초록에 쓰게 하는 저널에서 울 수 있다. 넣기 전에 그 저널 초록 규정과 실측 둘 다).
+    """
+    why_irrelevant = "무엇이 상관없는지/안 썼는지를 말한다 — 결과가 아니다"
+    why_address = "독자에게 건네는 말·평가 — 초록은 결과만"
+    return {
+        r"\bplays? no (role|part)\b": why_irrelevant,
+        r"\b(is|are) (irrelevant|immaterial)\b": why_irrelevant,
+        r"\b(is|are|was|were) not (used|needed|required|assumed)\b": why_irrelevant,
+        r"\bdo(es)? not (rely on|use|enter)\b": why_irrelevant,
+        r"\bwe do not (claim|attempt|consider|treat|address|discuss)\b": "하지 않은 일을 말한다",
+        r"\b(note|notice|observe|recall|emphasi[sz]e|stress) that\b": why_address,
+        r"\bit (should|must) be (noted|emphasi[sz]ed|stressed)\b": why_address,
+        r"\b(surprisingly|interestingly|remarkably|notably|unexpectedly|curiously)\b": why_address,
+        r"\bas (one might|might be|is to be) expect\w*\b": why_address,
+        r"\bcontrary to (what )?(one might|common|popular|the usual)\b": why_address,
+        r"\bwe (also )?(remark|comment|point out|mention) that\b": why_address,
+        r"역할을 하지 않": why_irrelevant,
+        r"(쓰이지|사용하지|필요하지) 않": why_irrelevant,
+        r"흥미롭게도|놀랍게도|주목할": why_address,
+    }
+
+
+def _abstract_of(raw, suffix):
+    """원문에서 초록만 꺼낸다. 못 찾으면 None(통과가 아니라 «못 봄»이다)."""
+    if suffix == ".tex":
+        raw = re.sub(r"(?<!\\)%.*", "", raw)                       # TeX 주석
+        m = re.search(r"\\begin\{abstract\}(.*?)\\end\{abstract\}", raw, re.S)
+        return m.group(1) if m else None
+    if suffix == ".docx":                                            # raw = 문단 목록
+        stop = re.compile(r"^(keywords?|key words|introduction|background|서론|주요어|핵심어|1\.\s*introduction)\b", re.I)
+        for i, (t, _st) in enumerate(raw):
+            if re.fullmatch(r"(abstract|초록|국문\s?초록|요약)\s*[:.]?", t, re.I):
+                out = []
+                for t2, st2 in raw[i + 1:i + 40]:
+                    if stop.match(t2) or st2.lower().startswith(("heading", "title")):
+                        break
+                    out.append(t2)
+                return " ".join(out) or None
+        return None
+    m = re.search(r"^#{1,6}\s*(abstract|초록|요약)\b[^\n]*\n(.*?)(?=^#{1,6}\s|\Z)", raw, re.S | re.M | re.I)
+    return m.group(2) if m else None
+
+
+def scan_abstract(path, optional=False):
+    """[(location, term, snippet), ...] — 초록의 «결과가 아닌 문장». .tex/.md/.txt/.docx 를 본다.
+    optional=True(`--abstract-optional`): 초록이 없으면 조용히 넘어간다 — audit.py 가 text 장르(.md 메모·.tex)에 걸 때."""
+    p = Path(path)
+    suf = p.suffix.lower()
+    if suf not in (".tex", ".md", ".txt", ".docx"):
+        return [] if optional else [("abstract", "초록 검사는 .tex/.md/.txt/.docx 만 본다", p.name)]
+    if suf == ".docx":
+        import docx as _docx
+        raw = [(q.text.strip(), q.style.name if q.style is not None else "") for q in _docx.Document(str(p)).paragraphs]
+    else:
+        raw = p.read_text(encoding="utf-8-sig", errors="replace")
+    body = _abstract_of(raw, suf)
+    if body is None:
+        return [] if optional else [("abstract", "초록을 찾지 못했다 — 검사하지 않았다", p.name)]
+    flat = re.sub(r"\s+", " ", body).strip()
+    sentences = re.split(r"(?<=[.!?。])\s+(?=[A-Z가-힣\\$(])", flat)
+    hits = []
+    for k, sent in enumerate(sentences, 1):
+        for pat, why in abstract_rules().items():
+            m = re.search(pat, sent, re.I)
+            if m:
+                hits.append(("abstract 문장 %d" % k, "%s  → %s" % (m.group(0), why), sent[:160]))
+    return hits
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("file", nargs="+",
@@ -328,19 +464,29 @@ def main():
     ap.add_argument("--rhetoric", action="store_true",
                     help="«수사» 규칙(카드 제목이 수사적 기능·화살표를 말로·문장 속 대문자 강조)도 함께 검사. "
                          "5범주 중 이것만 형식·register를 넘어 안전하다 -- rhetoric_rules() 참조")
+    ap.add_argument("--revision-history", action="store_true",
+                    help="«개정 이력»이 표면에 남았는지 검사(이전 판·대체·요청으로 바뀜·전에는…). "
+                         "register 를 넘어 안전한 것만 담았다 -- revision_history_rules() 참조")
     ap.add_argument("--coined", action="store_true",
                     help="내가 지어낸 국문 표현 (대화용 말이 산출물로 샌 것). "
                          "국문 산출물이면 형식 무관 -- coined_rules() 참조")
     ap.add_argument("--premise", action="store_true",
                     help="«세울 필요 없는 것을 세운 자리»도 검사 — 「A가 아니라 B」에서 A 가 "
                          "산출물 다른 곳에 없거나, 읽는 사람을 규정하는 전제. scan_premise() 참조")
+    ap.add_argument("--abstract", action="store_true",
+                    help="초록에 «결과가 아닌 문장»이 있는지 검사(plays no role · is not used · note that · "
+                         "평가 부사). 원고(.tex/.md/.docx)용 -- abstract_rules() 참조")
+    ap.add_argument("--abstract-optional", action="store_true",
+                    help="--abstract 와 같되 초록이 없으면 조용히 넘어간다(audit.py text 장르용)")
     args = ap.parse_args()
 
     terms = list(args.terms or [])
     if args.terms_file:
-        with open(args.terms_file, encoding="utf-8") as f:
-            terms += [ln.strip() for ln in f if ln.strip()]
-    if not terms and not args.rhetoric and not args.premise and not args.coined:
+        with open(args.terms_file, encoding="utf-8-sig") as f:      # 메모장이 붙이는 BOM 이 첫 낱말에 섞이지 않게
+            ## `#` 로 시작하는 줄은 설명이다(2026-11-05: 프로젝트 목록 파일에 «왜 이 말이 금지인가»를 적을 자리가 필요했다).
+            terms += [ln.strip() for ln in f if ln.strip() and not ln.lstrip().startswith("#")]
+    if (not terms and not args.rhetoric and not args.premise and not args.coined
+            and not args.revision_history and not args.abstract and not args.abstract_optional):
         raise SystemExit("no --terms/--terms-file/--rhetoric/--premise/--coined given — nothing to scan for")
 
     # ⭐ 표면 «집합»으로 돈다. 게이트가 보는 범위를 독자가 보는 범위에 맞추려면 한 파일이
@@ -357,10 +503,14 @@ def main():
             hits = scan_file(path, terms) if terms else []
             if args.rhetoric:
                 hits += scan_rhetoric(path)
+            if args.revision_history:
+                hits += scan_revision_history(path)
             if args.coined:
                 hits += scan_coined(path)
             if args.premise:
                 hits += scan_premise(path)
+            if args.abstract or args.abstract_optional:
+                hits += scan_abstract(path, optional=args.abstract_optional and not args.abstract)
         except FileNotFoundError:
             print(f"  없음: {path}")
             continue
@@ -374,7 +524,9 @@ def main():
     kinds = sorted({Path(p_).suffix.lstrip(".") or "txt" for p_ in scanned})
     print(f"--- 표면 {len(scanned)}개({', '.join(kinds)}) x {len(terms)} terms"
           f"{', rhetoric' if args.rhetoric else ''}"
-          f"{', coined' if args.coined else ''} -> 위반 {total}")
+          f"{', coined' if args.coined else ''}"
+          f"{', revision-history' if args.revision_history else ''}"
+          f"{', abstract' if (args.abstract or args.abstract_optional) else ''} -> 위반 {total}")
     if total:
         sys.exit(1)
 

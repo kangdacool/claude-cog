@@ -14,9 +14,31 @@
     h = make_hwp(); h.Open(...); h.SaveAs(...); h.Quit()
 
 ⚠️ 한글 COM 렌더는 반드시 이 make_hwp()를 경유할 것(직접 RegisterModule 호출 금지).
+
+고친 뒤에는 hwp_diff.py 옛판 새판 으로 글자·렌더를 비교한다.
+.hwp 를 COM 으로 «고칠» 때의 함정 (2026-11-05 수련기록부 실측, 전부 에러 없이 틀렸다):
+- 저장: h.Save() 가 False 를 돌려주고 파일을 안 바꾼 적이 있다. h.SaveAs(path, "HWP", "") 뒤에
+  hwp5-reading 으로 파일을 다시 읽어 바뀐 글자를 확인한다. 화면 상태만 읽으면 못 잡는다.
+- 실패 경로: make_hwp 의 자동 응답 때문에 Quit 이 수정분을 저장할 수 있다. finally 에서 h.Clear(1) 먼저.
+- 문단 선택: 빈 문단이 끼어 있으면 p+1 이 다음 글이 아니다(MoveNextParaBegin 도 그 칸을 밟아 옛 글이
+  남는다). GetPos 의 위치는 조판부호가 8칸이지만 MoveSelRight 는 한 번에 넘어가므로, 횟수가 아니라
+  위치로 멈추고 선택한 글을 확인한 뒤 지운다. 글머리 문단은 추출 글자 앞에 「● 」가 붙는다.
+- 목록 번호: 칸이 커지면 list 번호가 바뀔 수 있다. 문단마다 칸을 다시 찾아 들어간다.
+- 표 복사: 양식 한 건이 제목 문단 + 표 문단이면 SelectText(p,0,p+2,0) 처럼 다음 문단 첫머리까지 잡는다.
+  표 문단 첫머리(p+1,0)까지만 잡아도 표는 잡히지만 문단 끝이 빠져 다음 제목이 앞 쪽 끝에 붙는다.
+- 액션 이름: 문단 모양은 "ParagraphShape"(HParaShape). "ParaShape" 는 True 없이 효과가 없다.
+  GetDefault 의 값은 선택 영역의 현재값이 아니다(줄 간격이 0 으로 읽혔다).
+- 행 높이: TableResizeLineUp 은 경계선만 옮겨 아래 행이 그만큼 늘고, TableResizeUp 이라야 표가 줄어든다.
+  행 추가·삭제는 TableAppendRow·TableSubtractRow.
+- 서식 번짐: 칸을 비우고 쓰면 끝 글자의 기울임·굵기·정렬이 새 글로 번진다. CharShape 와
+  ParagraphShapeAlignCenter 로 맞추거나, 첫 문단 글자만 바꿔 모양을 살린다.
+- 표 안 그림: 칸을 지워도 떠 있는 그림은 남는다. h.HeadCtrl 순회, CtrlID=="gso" 이고
+  GetAnchorPos(0).Item("List") 가 칸의 list 인 것을 h.DeleteCtrl.
 """
+import atexit
 import os
 import shutil
+import time
 
 MODULE_NAME = "FilePathCheckerModule"
 REG_KEY = r"Software\HNC\HwpAutomation\Modules"
@@ -114,7 +136,272 @@ def _ensure_dispatch(progid="HWPFrame.HwpObject"):
         return win32.gencache.EnsureDispatch(progid)
 
 
+#####  띄운 한글은 띄운 쪽이 끝낸다 — 프로세스 소유  #########################
+#
+# 2026-11-05 한 원고: 새벽 02:34 에 render_pdf 로 띄운 한글이 문서를 문 채 하루 종일 남았고(Quit 이 try/finally 밖
+# 이었다), 오후 16:28 에는 기동 도중 실패한 인스턴스가 「빈 문서 1」로 남았다. 그 둘 때문에 새 자동화가 전부
+# `com_error -2146959355 서버 실행이 실패했습니다` 로 죽었고, 변환이 반쯤 된 폴더가 생겼다. 연구자: 「컴퓨터가 다운될뻔
+# 했잖아 너때문에 … 재발방지책 만들었어?」 2026-09-11 에도 같은 식으로 인스턴스 10개가 남았다(아래 make_hwp 주석).
+# 원인은 하나다 — **이 모듈이 «자기가 띄운 프로세스»를 몰랐다.** 그래서:
+#   ① make_hwp() 가 돌려주는 객체의 «창 핸들»에서 그 인스턴스의 PID 를 읽어 _OWNED 와 장부(REGISTRY)에 적는다.
+#   ② release(h) = Clear → Quit → «정말 끝났는지 확인» → 안 끝났으면 그 PID 만 끝낸다. 파이썬이 끝날 때(atexit)도 돈다 —
+#      호출자가 Quit 을 잊거나 예외로 건너뛰어도 남지 않는다.
+#   ③ 파이썬이 강제 종료돼 atexit 이 못 돌면 장부에 «주인이 죽은 한글»이 남는다. 다음 make_hwp() 가 그것만 끝낸다.
+#   ④ 기동 도중 실패했는데 그 사이에 새 자동화 인스턴스가 «정확히 하나» 떴으면 그것을 끝낸다(둘 이상이면 누구 것인지 모른다 — 알리기만).
+#
+# ⛔⛔ **이 컴퓨터에서는 여러 세션이 동시에 한글을 쓴다.** 2026-11-05 이 절을 만들던 중에 「자동화로 뜬 창 없는 한글은 전부
+#    끝낸다」(나이 무관)는 함수를 넣고 시험을 돌렸는데, 그때 다른 세션이 몇 초 간격으로 한글 자동화를 쓰고 있었다 — 남의
+#    인스턴스를 「끝낸 뒤 다시 뜬 것」으로 오인했고 몇 개를 끝냈을 수 있다. 그래서 규칙은 이것 하나다:
+#    **끝내는 대상은 ⓐ 이 파이썬이 띄운 것 ⓑ 장부에 올라 있고 주인 파이썬이 죽은 것 — 둘뿐이다.**
+#    장부에 없는 자동화 인스턴스(다른 세션·다른 도구)는 나이가 얼마든 건드리지 않고 `--orphans` 가 보여 주기만 한다.
+#    `taskkill /IM Hwp.exe` 는 쓰지 않는다 — 사람이 열어 둔 문서와 다른 세션의 변환까지 닫는다.
+# 진단: `python hwp_render.py --orphans`(읽기 전용) · 정리: `python hwp_render.py --reap`(주인이 죽은 것만)
+
+_OWNED = set()            # 이 파이썬 프로세스가 띄운 Hwp.exe 의 PID
+REGISTRY = os.path.join(_LOCAL, "HwpSecurityModule", "hwp_owned.json")     # {한글 PID: {owner, owner_ct, hwp_ct}}
+
+
+def _registry_load():
+    import json
+    try:
+        with open(REGISTRY, encoding="utf-8") as f:
+            return {int(k): v for k, v in json.load(f).items()}
+    except Exception:
+        return {}
+
+
+def _registry_save(reg):
+    import json
+    try:
+        os.makedirs(os.path.dirname(REGISTRY), exist_ok=True)
+        tmp = REGISTRY + ".%d.tmp" % os.getpid()
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({str(k): v for k, v in reg.items()}, f)
+        os.replace(tmp, REGISTRY)
+    except Exception:
+        pass
+
+
+def _proc_ct(pid):
+    """그 PID 의 시작 시각. 없으면 None(같은 번호의 다른 프로세스와 구분하려고 시각을 같이 본다)."""
+    try:
+        import psutil
+        return psutil.Process(pid).create_time()
+    except Exception:
+        return None
+
+
+def orphan_pids(registry, hwp_ct, owner_ct):
+    """장부에서 «주인이 죽은 한글»의 PID 를 고른다(순수 함수 — 시험에서 주입한다).
+    registry = {한글 PID: {"owner", "owner_ct", "hwp_ct"}} · hwp_ct(pid)/owner_ct(pid) = 지금 그 PID 의 시작 시각 또는 None."""
+    out = []
+    for pid, e in sorted(registry.items()):
+        now_ct = hwp_ct(pid)
+        if now_ct is None or abs(now_ct - e.get("hwp_ct", -1)) > 2:
+            continue                      # 그 한글은 이미 없다(번호가 다른 프로세스에 재사용됐을 수도 있다)
+        o = owner_ct(e.get("owner"))
+        if o is not None and abs(o - e.get("owner_ct", -1)) <= 2:
+            continue                      # 주인이 살아 있다 — 다른 세션이 쓰는 중
+        out.append(pid)
+    return out
+
+
+def _hwp_procs():
+    """{pid: (시작 시각, 명령줄)} — 지금 떠 있는 Hwp.exe 전부. psutil 이 없으면 빈 dict(소유 추적 없이 옛 동작)."""
+    try:
+        import psutil
+    except ImportError:
+        return {}
+    out = {}
+    for p in psutil.process_iter(["name", "cmdline", "create_time"]):
+        try:
+            if (p.info["name"] or "").lower() == "hwp.exe":
+                out[p.pid] = (p.info["create_time"], " ".join(p.info["cmdline"] or []))
+        except Exception:
+            pass
+    return out
+
+
+def _is_automation(cmdline):
+    c = (cmdline or "").lower()
+    return "-automation" in c or "/automation" in c or "-embedding" in c
+
+
+def _visible_window(pid):
+    """그 PID 에 «보이는» 제목 있는 창이 있는가 — 있으면 사람이 쓰는 한글이다."""
+    try:
+        import win32gui
+        import win32process
+    except ImportError:
+        return True                      # 확인할 수 없으면 «사람 것»으로 본다 — 끝내지 않는다
+    found = []
+
+    def cb(hwnd, _):
+        try:
+            if (win32gui.IsWindowVisible(hwnd) and win32gui.GetWindowText(hwnd)
+                    and win32process.GetWindowThreadProcessId(hwnd)[1] == pid):
+                found.append(hwnd)
+        except Exception:
+            pass
+        return True
+
+    win32gui.EnumWindows(cb, None)
+    return bool(found)
+
+
+def automation_instances(min_age_s=0, procs=None, now=None, visible=None):
+    """자동화로 뜬(-Automation/-Embedding) 창 없는 Hwp.exe 의 [(pid, 나이(초), 명령줄)].
+    사람이 연 한글(명령줄에 그 표지가 없거나 보이는 창이 있다)은 들어가지 않는다. procs·now·visible 은 시험용 주입."""
+    procs = _hwp_procs() if procs is None else procs
+    now = time.time() if now is None else now
+    visible = _visible_window if visible is None else visible
+    return [(pid, now - ct, cmd) for pid, (ct, cmd) in sorted(procs.items())
+            if _is_automation(cmd) and (now - ct) >= min_age_s and not visible(pid)]
+
+
+def _terminate(pids, why):
+    try:
+        import psutil
+    except ImportError:
+        return []
+    done = []
+    for pid in pids:
+        try:
+            p = psutil.Process(pid)
+            if p.name().lower() != "hwp.exe":
+                continue
+            p.terminate()
+            try:
+                p.wait(3)
+            except psutil.TimeoutExpired:
+                p.kill()
+            done.append(pid)
+        except Exception:
+            pass
+    _OWNED.difference_update(done)
+    if done:
+        print("[hwp_render] 한글 자동화 프로세스 %d개를 끝냈다 — %s: PID %s" % (len(done), why, done))
+    return done
+
+
+def reap_orphans():
+    """장부에 올라 있고 «주인 파이썬이 죽은» 한글만 끝낸다. 장부에 없는 것·주인이 살아 있는 것은 건드리지 않는다."""
+    reg = _registry_load()
+    dead = orphan_pids(reg, _proc_ct, _proc_ct)
+    done = _terminate([p for p in dead if p not in _OWNED], "주인 파이썬이 죽은 것(장부)")
+    live = {pid: e for pid, e in reg.items() if _proc_ct(pid) is not None and pid not in done
+            and abs(_proc_ct(pid) - e.get("hwp_ct", -1)) <= 2}
+    if live != reg:
+        _registry_save(live)
+    return done
+
+
+def kill_owned():
+    """멈춘 변환을 정리할 때 — «이 파이썬이 띄운» 한글만 끝낸다. 다른 세션·사람의 한글은 그대로 둔다."""
+    done = _terminate(list(_OWNED), "멈춘 변환 정리")
+    _registry_forget(done)
+    return done
+
+
+def _registry_forget(pids):
+    if pids:
+        reg = _registry_load()
+        if any(p in reg for p in pids):
+            _registry_save({k: v for k, v in reg.items() if k not in set(pids)})
+
+
+def _pid_of(h):
+    """그 COM 객체가 물고 있는 한글의 PID — 창 핸들에서 읽는다(기동 전후 비교는 다른 세션의 인스턴스를 섞는다)."""
+    try:
+        import win32process
+        hwnd = h.XHwpWindows.Active_XHwpWindow.WindowHandle
+        return win32process.GetWindowThreadProcessId(hwnd)[1]
+    except Exception:
+        return None
+
+
+_HANDLES = []             # make_hwp 가 돌려준 객체 — 호출자가 release 를 잊으면 atexit 이 이것으로 «정상 종료»부터 시도한다
+
+
+def _quit_gracefully(h):
+    for call in (lambda: h.Clear(1), lambda: h.Quit()):      # 문서를 버리고(저장 물음 없이) 끝낸다
+        try:
+            call()
+        except Exception:
+            pass
+
+
+def release(h=None):
+    """한글을 닫고 «정말 끝났는지» 본다. Clear(문서 버림) → Quit → 5초 안에 안 끝나면 이 프로세스가 띄운 PID 만 끝낸다.
+    h 없이 부르면(atexit) make_hwp 가 내준 객체 전부에 같은 일을 한다. Quit 만 부르고 끝내던 호출부는 전부 이것으로 바꾼다.
+    끝내는 것은 _OWNED(이 파이썬이 띄운 PID)뿐이다 — 그 사이에 뜬 다른 자동화 인스턴스는 다른 세션의 것이다."""
+    if h is None:
+        pairs, _HANDLES[:] = list(_HANDLES), []
+    else:
+        pairs = [(x, pid) for x, pid in _HANDLES if x is h] or [(h, None)]
+        _HANDLES[:] = [(x, pid) for x, pid in _HANDLES if x is not h]
+    for x, _ in pairs:
+        _quit_gracefully(x)
+    mine = [pid for _, pid in pairs if pid is not None]
+    if h is None:
+        mine = sorted(set(mine) | _OWNED)
+    if not mine:
+        return
+    try:
+        import psutil
+    except ImportError:
+        return
+    deadline = time.time() + 5
+    while time.time() < deadline and any(psutil.pid_exists(p) for p in mine):
+        time.sleep(0.25)
+    alive = [p for p in mine if psutil.pid_exists(p)]
+    _OWNED.difference_update(set(mine) - set(alive))
+    if alive:
+        _terminate(alive, "Quit 뒤에도 남아 있었다")
+    _registry_forget(mine)
+
+
+atexit.register(release)
+
+
 def make_hwp(register=True, strict=True, auto_answer=True):
+    """등록까지 마친 HwpObject 를 돌려준다(세부는 _make_hwp_unowned 의 주석). 여기서 더하는 것은 «프로세스 소유»다 —
+    장부에서 주인이 죽은 한글을 먼저 끝내고, 이번에 뜬 인스턴스의 PID 를 창 핸들에서 읽어 적어 두며, 기동에 실패했는데
+    그 사이 새 자동화 인스턴스가 정확히 하나 떴으면 그것을 끝낸다. 다 쓴 뒤에는 `release(h)` 를 부른다
+    (잊어도 파이썬이 끝날 때 정리된다)."""
+    try:
+        reap_orphans()
+    except Exception:
+        pass
+    before = set(_hwp_procs())
+    t0 = time.time()
+    try:
+        h = _make_hwp_unowned(register, strict, auto_answer)
+    except Exception:
+        new = [pid for pid, (ct, cmd) in _hwp_procs().items()
+               if pid not in before and ct >= t0 - 1 and _is_automation(cmd) and not _visible_window(pid)]
+        if len(new) == 1:
+            _terminate(new, "기동에 실패한 인스턴스")
+        elif new:
+            print("[hwp_render] 기동에 실패했고 그 사이 새 자동화 한글이 %d개 떴다(PID %s) — 누구 것인지 알 수 없어 "
+                  "끝내지 않았다. python hwp_render.py --orphans 로 본다" % (len(new), new))
+        raise
+    pid = _pid_of(h)
+    if pid is None:                      # 창 핸들을 못 읽으면 기동 전후 비교로 — 새 자동화 인스턴스가 «하나»일 때만 내 것으로 본다
+        new = [p for p, (ct, cmd) in _hwp_procs().items() if p not in before and ct >= t0 - 1 and _is_automation(cmd)]
+        pid = new[0] if len(new) == 1 else None
+    if pid is not None:
+        _OWNED.add(pid)
+        reg = _registry_load()
+        reg[pid] = {"owner": os.getpid(), "owner_ct": _proc_ct(os.getpid()), "hwp_ct": _proc_ct(pid)}
+        _registry_save(reg)
+    else:
+        print("[hwp_render] 경고: 이번에 뜬 한글의 PID 를 알아내지 못했다 — 끝난 뒤 남을 수 있다(--orphans 로 확인)")
+    _HANDLES.append((h, pid))
+    return h
+
+
+def _make_hwp_unowned(register=True, strict=True, auto_answer=True):
     """등록까지 마친 HwpObject 반환. RegisterModule True면 접근허용 창이 안 뜬다.
 
     ⚠️ **등록 실패는 경고가 아니라 기본적으로 예외다(strict=True).** 2026-08-18 실측:
@@ -301,13 +588,14 @@ def render_pdf(hwpx_path, pdf_path, fmt=None, timeout=90):
     if fmt is None:
         fmt = "HWP" if src.lower().endswith(".hwp") else "HWPX"
     h = make_hwp()
-    with _watchdog(timeout, "Open/SaveAs(%s)" % os.path.basename(src)):
-        h.Open(src, fmt, "forceopen:true")
-        h.SaveAs(os.path.abspath(pdf_path), "PDF", "")
+    ## ⛔ try/finally — 예전에는 Open/SaveAs 가 예외를 내면 Quit 까지 못 갔고, Quit 을 불러도 문서를 문 채 안 끝나는 일이
+    ##    있었다(2026-11-05: plan2018.hwp 를 문 인스턴스가 15시간 남았다). release 가 Clear→Quit→종료 확인까지 한다.
     try:
-        h.Quit()
-    except Exception:
-        pass
+        with _watchdog(timeout, "Open/SaveAs(%s)" % os.path.basename(src)):
+            h.Open(src, fmt, "forceopen:true")
+            h.SaveAs(os.path.abspath(pdf_path), "PDF", "")
+    finally:
+        release(h)
     return os.path.abspath(pdf_path)
 
 
@@ -441,10 +729,7 @@ def convert_batch(files, timeout=60, on_progress=None):
                 h.Clear(1)
                 result["ok"] = True
             finally:
-                try:
-                    h.Quit()
-                except Exception:
-                    pass
+                release(h)
         except Exception as e:
             result["error"] = repr(e)
         finally:
@@ -468,7 +753,7 @@ def convert_batch(files, timeout=60, on_progress=None):
             t.join(timeout)
             if t.is_alive():
                 out.append((src, False, "timeout(%ds) -- 암호 문서일 수 있음" % timeout))
-                subprocess.run(["taskkill", "/IM", "Hwp.exe", "/F"], capture_output=True)
+                kill_owned()           # ⛔ taskkill /IM Hwp.exe 는 사람의 문서와 다른 세션의 변환까지 닫는다 — 내가 띄운 것만
             elif res.get("ok"):
                 shutil.move(s_dst, dst)
                 out.append((src, True, ""))
@@ -532,7 +817,7 @@ def save_paginated(src, out=None, also=(), tries=3):
     tmp = os.path.join(tempfile.gettempdir(), "_hwp_paginated.hwpx")
     pages = None
     for attempt in range(1, tries + 1):
-        os.system("taskkill /F /IM Hwp.exe >nul 2>&1")
+        kill_owned()                   # 앞 시도에서 내가 띄운 것만 — 예전의 taskkill /IM Hwp.exe 는 사람·다른 세션의 한글까지 닫았다
         if os.path.exists(tmp):
             os.remove(tmp)
         h = make_hwp()
@@ -548,10 +833,7 @@ def save_paginated(src, out=None, also=(), tries=3):
         h.SaveAs(tmp, "HWPX", "")
         for path, fmt in extra:
             h.SaveAs(path, fmt, "")
-        try:
-            h.Quit()
-        except Exception:
-            pass
+        release(h)
         if (_lineseg_count(tmp) or 0) > 0:
             break
     n = _lineseg_count(tmp) or 0
@@ -574,6 +856,21 @@ if __name__ == "__main__":
     except AttributeError:
         pass
     import sys
+    if "--orphans" in sys.argv or "--reap" in sys.argv:
+        reg = _registry_load()
+        dead = set(orphan_pids(reg, _proc_ct, _proc_ct))
+        rows = automation_instances(0)
+        for pid, age, cmd in rows:
+            tag = ("주인 파이썬이 죽었다 — 정리 대상" if pid in dead else
+                   "주인 PID %s 가 쓰는 중" % reg[pid].get("owner") if pid in reg else
+                   "장부에 없다(다른 도구·다른 세션) — 건드리지 않는다")
+            print("  PID %-6d  %5.1f분 전 시작  %s" % (pid, age / 60, tag))
+        print("자동화로 뜬 창 없는 한글 %d개 · 그중 정리 대상 %d개" % (len(rows), len(dead)))
+        if "--reap" in sys.argv:
+            reap_orphans()
+        sys.exit(0)
     h = make_hwp()
-    print("RegisterModule OK, dll=", _find_dll())
-    h.Quit()
+    mine = sorted(_OWNED)
+    print("RegisterModule OK, dll=", _find_dll(), "· 이 실행이 띄운 PID:", mine)
+    release(h)
+    print("닫은 뒤 그 PID 가 남았는가:", [p for p in mine if _proc_ct(p) is not None] or "아니오")

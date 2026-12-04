@@ -192,6 +192,10 @@ def _run(event):
         # audit.py를 부르는 명령에서 다시 audit을 돌리면 무한 반복이 된다.
         if not command or "audit.py" in command or "deliverable_guard" in command:
             return 0
+        # 인쇄 명령은 print_doc.py 가 보내기 «전»에 같은 감사를 돌린다 — 여기서 다시 돌면 종이가 나간 뒤의 알림이다
+        # (2026-10-14 수업 덱).
+        if "print_doc.py" in command:
+            return 0
         raws = candidates(command)
     elif tool in ("Write", "Edit"):
         fp = ti.get("file_path") or ""
@@ -218,15 +222,28 @@ def _run(event):
                  if ln.lstrip().startswith("[FAIL]") or ln.lstrip().startswith("실패:")]
         detail = [ln.rstrip() for ln in (r.stdout or "").splitlines()
                   if ln.startswith("        ")][:6]
+        # 안 돈 검사 — 2026-11-27 KHP: audit.py 출력 끝의 「미실행 N개」가 매번 있었는데 세션 보고에서 빠졌다.
+        #   훅 메시지 «맨 앞줄»에 올린다. --fast 로 뺀 느린 검사와 그 밖(수동·도구 없음·형식)을 나눠 센다.
+        rest = [m for m in (re.match(r"^  \[(SKIP|수동)\]\s+(\S+)\s+(.*)$", ln)
+                            for ln in (r.stdout or "").splitlines()) if m]
+        slow = [m.group(2) for m in rest if m.group(3).startswith("--fast")]
+        other = [m.group(2) for m in rest if not m.group(3).startswith("--fast")]
         if fails:
-            problems.append((path, fails, detail))
+            problems.append((path, fails, detail, slow, other))
 
     if not problems:
         return 0
 
+    for path, _f, _d, slow, other in problems:
+        if slow or other:
+            print("⚠ 미실행 %d개 — 통과가 아니다 (%s): %s%s"
+                  % (len(slow) + len(other), os.path.basename(path),
+                     ", ".join(other) + (" · " if other and slow else ""),
+                     ("--fast 로 뺀 %d개(%s) → python %s <파일>" % (len(slow), ", ".join(slow), AUDIT)) if slow else ""),
+                  file=sys.stderr)
     print("산출물 감사 실패 — 방금 쓴 파일이 그 장르의 검사를 통과하지 못했습니다. "
           "이 상태로 전달하면 사용자가 받는 파일에 그대로 남습니다.", file=sys.stderr)
-    for path, fails, detail in problems:
+    for path, fails, detail, _s, _o in problems:
         print("\n  %s" % path, file=sys.stderr)
         for ln in fails[:5]:
             print("    %s" % ln, file=sys.stderr)

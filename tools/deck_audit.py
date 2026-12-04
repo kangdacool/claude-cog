@@ -110,8 +110,16 @@ class Deck:
 
 def check_sections(d, issues, notes):
     m = re.search(r'<p14:sectionLst.*?</p14:sectionLst>', d.pres, re.S)
+    # 구역 규칙(2026-11-30 연구자, ppt-rules «구역»): 20장 넘는 덱은 내용 덩어리(논문 하나·랩미팅 도입/논문발표/
+    # 나의 연구·절차 갈래)로 구역을 넣는다. 논문 한 편짜리 덱은 넣지 않는다(구역 하나는 정보가 없다).
+    # IMRaD 절을 구역으로 만들지 않는다. 공부덱은 아직 정하지 않았다 — 그래서 «없음»은 결함이 아니라 알림이다.
+    n_slides = len(d.order)
     if not m:
-        notes.append('[SEC] 구역이 정의되어 있지 않음 (구역 기능 미사용 덱이면 정상)')
+        if n_slides > 20:
+            notes.append(f'[SEC] ⚠ {n_slides}장인데 구역 없음 — 여러 내용 덩어리(논문 여럿·랩미팅·절차 갈래)면 구역을 넣는다'
+                         ' (논문 한 편짜리면 정상)')
+        else:
+            notes.append('[SEC] 구역이 정의되어 있지 않음 (구역 기능 미사용 덱이면 정상)')
         return
     secs = re.findall(
         r'<p14:section name="([^"]*)"[^>]*><p14:sldIdLst>(.*?)</p14:sldIdLst>', m.group(0), re.S)
@@ -145,6 +153,14 @@ def check_sections(d, issues, notes):
             issues.append(f'[SEC] 구역 "{name}"이 앞 구역과 순서가 뒤엉킴')
         if pages:
             prev_end = max(pages)
+    # 「도입」 하나는 랩미팅 구역(도입/논문발표/나의 연구)이라 정상 — IMRaD 절 이름이 둘 이상일 때만 잡는다.
+    imrad = [n for n, _ in flat if re.fullmatch(
+        r'\s*(서론|도입부?|배경|방법론?|연구\s?방법|결과|고찰|논의|결론|introduction|background|methods?|results?|discussion|conclusions?)\s*',
+        n, re.I)]
+    if len(imrad) >= 2:
+        issues.append(f'[SEC] 구역이 IMRaD 절({", ".join(imrad)}) — 구역은 논문(연구) 하나 단위다')
+    if len(flat) == 1:
+        notes.append('[SEC] ⚠ 구역이 하나뿐 — 논문 한 편짜리 덱이면 구역을 넣지 않는다')
     notes.append('[SEC] 구역 구성: ' + ' | '.join(
         f'{n}: {min(p)}–{max(p)}쪽({len(p)}장)' if p else f'{n}: (빈 구역)' for n, p in flat))
 

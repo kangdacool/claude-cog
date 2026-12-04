@@ -67,6 +67,7 @@ Usage:
     python journal_fit.py --journal "Stat Med" --n 40 --draft MS.md --only shape
 
 Supersedes journal_shape.py and journal_style.py, which fetched the same corpus separately.
+Table notes / figure legends («is this the journal's practice?») → sibling journal_display_notes.py.
 """
 import argparse
 import io

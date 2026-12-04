@@ -29,13 +29,18 @@ CASES = [
 ]
 
 
-def run(path, content, tool="Write"):
-    p = subprocess.run([sys.executable, GUARD],
-                       input=json.dumps({"tool_name": tool,
-                                         "tool_input": {"file_path": path,
-                                                        "content": content}}),
+import tempfile
+STATE = tempfile.mkdtemp(prefix="docx_kit_state_")      # 진짜 세션 기록을 더럽히지 않는다
+
+
+def run(path, content, tool="Write", sid=None):
+    payload = {"tool_name": tool, "tool_input": {"file_path": path, "content": content}}
+    if sid:
+        payload["session_id"] = sid
+    p = subprocess.run([sys.executable, GUARD], input=json.dumps(payload),
                        capture_output=True, text=True,
-                       encoding="utf-8", errors="replace")
+                       encoding="utf-8", errors="replace",
+                       env=dict(os.environ, CLAUDE_HOOK_STATE=STATE))
     return p.returncode
 
 
@@ -54,6 +59,17 @@ if run("proj/tools/build_report.py", BUILD, tool="Bash") == 2:
     print("  [실패] Bash 호출에도 울린다"); bad.append("tool_name")
 else:
     print("  [OK  ] Write/Edit 이외에는 울리지 않는다")
+
+# 세션당 파일당 한 번 — 같은 세션·같은 파일 둘째부터 조용, 다른 파일·다른 세션은 다시 울린다
+seq = [("s1", "proj/a/build_x.py", 2), ("s1", "proj/a/build_x.py", 0),
+       ("s1", "proj/a/build_y.py", 2), ("s2", "proj/a/build_x.py", 2)]
+for sid, path, want in seq:
+    rc = run(path, BUILD, sid=sid)
+    ok = rc == want
+    print(f"  [{'OK  ' if ok else '실패'}] 세션 {sid} {path} rc={rc} (기대 {want})")
+    if not ok:
+        bad.append("once:" + sid + path)
+CASES = CASES + [None] * len(seq)
 
 print()
 if bad:

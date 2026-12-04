@@ -26,8 +26,18 @@ core 칸을 빌더에서 고쳐도 app.xml 은 남는다. 그 프로그램으로
 - 저장 «전후 내용 대조»: docx 문단 글자 · pptx 슬라이드별 글자·노트 · xlsx 모든 시트의 셀 값.
   다르면 원본으로 되돌리고 멈춘다(RuntimeError). 재저장이 내용을 바꾼다면 그건 고칠 대상이지 넘길 대상이 아니다.
 - 작성자 칸은 `author`(기본 Kang Seo)로, 설명·키워드·마지막 저장자 칸의 도구 흔적은 비운다.
+
+## ⛔ 사람이 손본 산출물을 다음 빌드가 덮어쓰지 않는다 (2026-11-06)
+한 원고: 연구자가 Word 로 연 v4.docx 를 빌드 3분 뒤 저장했는데, 다음 빌드가 같은 이름으로 쓰려 했다(파일이 열려 있어
+PermissionError 로 막혔을 뿐 — 닫혀 있었으면 연구자의 손질이 지워졌다).
+- `finalize()` 가 끝나면 그 폴더의 `.build_stamps.json` 에 (수정 시각, 크기)를 적는다.
+- 이 모듈을 import 하면 python-docx · python-pptx · openpyxl 의 `save(경로)` 가 저장 «직전» 그 기록과 지금 파일을 대조한다.
+  다르면 = 빌드 뒤 누가 고쳤다 → `EditedOutputError`. 새 판 번호로 저장한다. 정말 덮어쓸 때만 환경변수 `OVERWRITE_EDITED=1`.
+- 기록이 없는 파일(처음 만들거나 이 장치 전의 산출물)은 막지 않는다. 저장이 성공할 때마다 기록을 고친다(한 빌드 두 번 저장 OK).
+- ⚠ zip 을 직접 고치는 도구(이 모듈을 거치지 않는 저장)도 «고친 것»으로 보인다 — 그 도구 뒤에는 `stamp(path)` 를 부른다.
 """
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -46,7 +56,12 @@ def _content(path):
         from docx import Document
         d = Document(path)
         cells = [c.text for t in d.tables for r in t.rows for c in r.cells]
-        return [p.text for p in d.paragraphs] + cells
+        paras = [p.text for p in d.paragraphs]
+        # Word 는 표로 끝나는 본문 뒤에 빈 문단을 하나 붙여 저장한다(문서 규격상 본문은 문단으로 끝나야 한다).
+        # 끝의 빈 문단은 내용이 아니다 — 이것까지 비교하면 표로 끝나는 모든 docx 가 «내용이 달라졌다»로 거부된다(2026-10-08).
+        while paras and not paras[-1].strip():
+            paras.pop()
+        return paras + cells
     if ext == ".pptx":
         from pptx import Presentation
         out = []
@@ -86,12 +101,21 @@ def _resave(src, dst, author):
         finally:
             app.Quit()
     elif ext == ".pptx":
+        # PowerPoint 는 한 번에 하나만 뜬다 — DispatchEx 도 사람이 열어 둔 PowerPoint 에 붙는다. 무조건 Quit 하면
+        # 사람의 창을 닫고, 닫히며 OneDrive 공동편집이 열린 판과 새 판을 합쳐 저장할 수 있다(2026-10-07 하네스 덱 4쪽
+        # 문장 두 번). «내가 띄운 경우에만» Quit 한다.
+        try:
+            W.GetActiveObject("PowerPoint.Application")
+            was_running = True
+        except Exception:
+            was_running = False
         app = W.DispatchEx("PowerPoint.Application"); app.DisplayAlerts = 1   # ppAlertsNone
         try:
             d = app.Presentations.Open(src, ReadOnly=True, Untitled=False, WithWindow=False)
             _props(d, author); d.SaveAs(dst, 24); d.Close()                    # 24 = ppSaveAsOpenXMLPresentation
         finally:
-            app.Quit()
+            if not was_running:
+                app.Quit()
     elif ext == ".xlsx":
         app = W.DispatchEx("Excel.Application"); app.Visible = False; app.DisplayAlerts = False
         try:
@@ -148,6 +172,86 @@ def strip_template_customxml(path):
     return sorted(drop)
 
 
+STAMPS = ".build_stamps.json"
+
+
+class EditedOutputError(RuntimeError):
+    pass
+
+
+def _stamp_file(p):
+    return os.path.join(os.path.dirname(p), STAMPS)
+
+
+def _state(p):
+    st = os.stat(p)
+    return [st.st_mtime_ns, st.st_size]
+
+
+def _load_stamps(p):
+    try:
+        with open(_stamp_file(p), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def stamp(path):
+    """지금 이 파일 상태를 «빌드가 마지막으로 쓴 상태»로 적는다."""
+    p = os.path.abspath(path)
+    if not os.path.isfile(p):
+        return
+    d = _load_stamps(p)
+    d[os.path.basename(p)] = _state(p)
+    try:
+        with open(_stamp_file(p), "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=0)
+    except OSError:
+        pass
+
+
+def check_overwrite(path):
+    """빌드가 마지막으로 쓴 뒤 바뀐 파일이면 EditedOutputError. 기록이 없으면 통과."""
+    p = os.path.abspath(path)
+    if not os.path.isfile(p) or os.environ.get("OVERWRITE_EDITED") == "1":
+        return
+    rec = _load_stamps(p).get(os.path.basename(p))
+    if rec and rec != _state(p):
+        raise EditedOutputError(
+            "빌드 뒤에 누가 고친 파일이다 — 덮어쓰지 않는다: %s\n"
+            "  → 새 판 번호(_v<N+1>)로 저장한다. 사람의 손질을 먼저 확인하고, 정말 덮어쓸 때만 OVERWRITE_EDITED=1" % p)
+
+
+def _guard(cls, name="save"):
+    orig = getattr(cls, name, None)
+    if orig is None or getattr(orig, "_overwrite_guard", False):
+        return
+
+    def save(self, target, *a, **k):
+        is_path = isinstance(target, (str, os.PathLike))
+        if is_path:
+            check_overwrite(os.fspath(target))
+        out = orig(self, target, *a, **k)
+        if is_path:
+            stamp(os.fspath(target))
+        return out
+    save._overwrite_guard = True
+    setattr(cls, name, save)
+
+
+def install_overwrite_guard():
+    for mod, attr in (("docx.document", "Document"), ("pptx.presentation", "Presentation"),
+                      ("openpyxl.workbook.workbook", "Workbook")):
+        try:
+            m = __import__(mod, fromlist=[attr])
+            _guard(getattr(m, attr))
+        except Exception:
+            pass
+
+
+install_overwrite_guard()
+
+
 def finalize(path, author="Kang Seo"):
     """그 Office 프로그램으로 다시 저장하고, 내용이 같을 때만 원본을 바꾼다. 경로를 돌려준다.
     .docx 는 재저장 뒤 python-docx 템플릿의 customXml 흔적을 걷는다(strip_template_customxml)."""
@@ -155,8 +259,12 @@ def finalize(path, author="Kang Seo"):
     before = _content(p)
     tmpdir = tempfile.mkdtemp(prefix="office_finalize_")
     dst = os.path.join(tmpdir, os.path.basename(p))
+    # 원본이 아니라 «복사본»을 Office 로 연다(2026-10-07): 사람이 같은 파일을 열어 두었으면 원본 Open 이 그 창의
+    # (옛) 판을 가리켰다 — 아래 내용 비교가 막아 원본은 지켜졌지만, 사람의 창을 건드리지 않는 것이 먼저다.
+    src_copy = os.path.join(tmpdir, "src_copy" + os.path.splitext(p)[1])
+    shutil.copyfile(p, src_copy)
     try:
-        _resave(p, dst, author)
+        _resave(src_copy, dst, author)
         if dst.lower().endswith(".docx"):
             strip_template_customxml(dst)
         after = _content(dst)
@@ -165,7 +273,44 @@ def finalize(path, author="Kang Seo"):
         shutil.copyfile(dst, p)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
+    # 재저장은 바이트를 바꾼다. 이 파일이 묶음 장부(_build_set.json)에 올라 있으면 해시만 새로 적는다 — 안 올라 있으면
+    # 아무것도 하지 않는다(audit_build_set.refresh). 안 하면 「장부 뒤에 바뀌었다」로 운다.
+    try:
+        from audit_build_set import refresh
+        refresh(p)
+    except Exception:
+        pass
+    stamp(p)
+    _weight_line(p)
     return p
+
+
+#####  빌더 무게 한 줄  #####
+# 왜 (2026-11-27 KHP T4): 덱 빌더 안의 session_feedback 이 6.3GB 기록을 통째로 읽어 7GB 를 쓰고 다른 세션의 빌드를
+#   죽였는데, 빌더 쪽은 아무 말이 없었고 다른 세션이 알려 줘서야 알았다(그 원인은 596d489 에서 고쳤다).
+#   거의 모든 빌더가 끝에 finalize 를 부르므로 여기서 «이 빌더 프로세스»의 최대 메모리와 걸린 시간을 찍는다.
+#   WEIGHT_WARN_GB 를 넘으면 WARN — 원인을 찾을 때까지 그 빌드를 다른 세션과 겹쳐 돌리지 않는다.
+#   자식 프로세스(R·PowerPoint)의 메모리는 세지 않는다.
+WEIGHT_WARN_GB = 2.0
+
+
+def _weight_line(p):
+    try:
+        import psutil
+        import time
+        me = psutil.Process()
+        mi = me.memory_info()
+        peak = getattr(mi, "peak_wset", None) or getattr(mi, "peak_rss", None) or mi.rss
+        if sys.platform != "win32" and not hasattr(mi, "peak_wset"):
+            import resource
+            peak = max(peak, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024)
+        gb, sec = peak / 1024 ** 3, time.time() - me.create_time()
+        tag = "WARN" if gb > WEIGHT_WARN_GB else "info"
+        print("[%s] 빌더 무게: 최대 메모리 %.2f GB · 걸린 시간 %.0f초 (%s)%s"
+              % (tag, gb, sec, os.path.basename(p),
+                 " — %.1f GB 초과. 빌더 안에서 큰 파일을 통째로 읽는 곳을 찾는다" % WEIGHT_WARN_GB if tag == "WARN" else ""))
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":

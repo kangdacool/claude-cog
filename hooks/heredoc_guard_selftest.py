@@ -8,11 +8,9 @@ import os
 GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "heredoc_guard.py")
 
 BLOCK = [
-    "python - <<'PY'\nprint(1)\nPY",
-    'python - <<"PY"\nprint(1)\nPY',
+    # 따옴표 «없는» heredoc — 셸이 $·백틱·역슬래시를 바꾼다
     "cat > f.txt <<EOF\nhello\nEOF",
     "python3 - <<- EOF\nx=1\nEOF",
-    "cd /tmp && python - <<'PYEOF'\nimport io\nPYEOF",
     # 큰따옴표 안의 백틱 = 명령치환. 마크다운 코드표기가 든 산문을 셸로 넘기면 사라진다.
     'python -c "s=s.replace(\'a\',\'`data/` 설명\')"',
     'git commit -m "fix `dist/` path"',
@@ -26,8 +24,23 @@ BLOCK = [
     # python -c 인자 속 한글 — 셸 인자를 거치며 깨진다(2026-09-30 실측)
     "python -c \"s=s.replace('a','내부 변수명')\"",
     "cd /d/x && python -c 'print(\"한글\")'",
+    # sed -i 치환식의 \n 이 코드 파일에 들어간다 — 역슬래시가 무너져 진짜 줄바꿈(2026-10-11·12 실측 형태)
+    "cd /d/x && sed -i '416s/TITLE,/TITLE.replace(\"a \", \"a\\\\n\"),/' R/deck/01_build.py",
+    "sed -i 's/x/y\\n/' a.py && echo ok",
+    # 2026-10-15 — 옵션 «뒤»의 `-` 도 stdin 이다(한 세션이 300초 매달린 형태), 환경변수 접두도 명령 위치다
+    "python -X utf8 -",
+    "cd /d/x && python -X utf8 - 2>/dev/null; echo done",
+    "PYTHONIOENCODING=utf-8 python -u -",
+    # 따옴표 «밖»의 진짜 heredoc 은 따옴표 안에 같은 글자가 있어도 그대로 잡는다
+    "echo \"<<X\" && cat > f.txt <<EOF\nhi\nEOF",
 ]
 ALLOW = [
+    # 2026-11-06 — 따옴표 친 heredoc 은 바이트 그대로 간다(재시험). heredoc 은 stdin 이라 python - 도 안 매달린다.
+    "python - <<'PY'\nprint(1)\nPY",
+    'python - <<"PY"\nprint(1)\nPY',
+    "cd /tmp && python - <<'PYEOF'\nimport io\nPYEOF",
+    "python -X utf8 - 2>/dev/null <<'EOF' || echo ok\nEOF",
+    "cat > f.txt <<'EOF'\n한글 κ – $HOME `x`\nEOF",
     "ls -la",
     "python scratchpad/fix.py",
     'grep -n "a<<b" file.txt',            # literal text, not a heredoc
@@ -54,6 +67,19 @@ ALLOW = [
     # python -c 는 ASCII 면 통과. 같은 명령의 «다른 부분»에 있는 한글은 셸이 그대로 넘긴다.
     "python -c \"print('\\uccab')\"",
     'python -c "print(1)"; grep -n "한글" f.txt',
+    # sed 가드가 막으면 안 되는 것: 코드가 아닌 파일, \n 없는 치환, 읽기 전용 sed
+    "sed -i 's/a/b\\n/' notes.md",
+    "sed -i 's/KSPM_0019\\.pptx/KSPM_0034.pptx/' GATES.txt",
+    "sed -i 's/old/new/' R/deck/01_build.py",
+    "sed -n 1,40p R/deck/01_build.py",
+    # 2026-10-15 — 따옴표 «안»의 `<<WORD>>` 는 heredoc 이 아니다(std_pop_neutral 오탐 형태)
+    "python -X utf8 -c 'v = d.get(k, \"<<MISSING>>\"); print(v)'",
+    "grep -n '<<EOF' notes.md",
+    "git commit -m 'heredoc guard: <<EOF inside quotes is literal'",
+    # stdin 이 진짜 있는 python - : 파일 리다이렉트
+    "python -X utf8 - < scratchpad/fix.py",
+    "python -X utf8 -m pytest -q",
+    "py -3 -X utf8 s.py -",                 # `-` 는 스크립트의 인자
 ]
 
 

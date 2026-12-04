@@ -328,3 +328,11 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='repla
 ```
 
 스크립트 상단에 넣어야 `print()`/`cat()` 출력이 정상. HWPX 내부 XML은 UTF-8이므로 파싱 자체는 문제없고, Windows stdout의 기본 인코딩(cp949)이 원인.
+
+## 공통 — 읽기 점검과 중간 결과 (2026-11-25)
+- PDF 를 «읽기만» 하는 점검(설치 여부 · 쪽 수 · 쪽 크기 · 쪽 글자 · 렌더)은
+  `python -X utf8 -m pdf_peek env | info F | text F [쪽] [--grep 낱말] | render F OUT [쪽]` 로 한다.
+  `python -c` · heredoc · `python -` 는 쓰지 않는다(한글이 섞이면 훅이 막고, 막히면 우회를 짜게 된다). 그 밖의 점검은
+  스크래치패드에 스크립트 파일을 써서 `python -X utf8 파일.py`.
+- 오래 걸리는 일이면 찾은 것을 그때그때 중간 결과 파일(호출자가 준 폴더, 없으면 스크래치패드의 `<에이전트 이름>_interim.md`)에
+  덧붙여 쓴다. 사용 한도(429)나 중단으로 죽어도 거기까지는 남는다. 최종 보고 첫 줄에 그 파일 경로를 적는다.

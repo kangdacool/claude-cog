@@ -67,9 +67,15 @@ def render(pptx, png_dir):
     dst.mkdir(parents=True, exist_ok=True)
     # ⛔ Dispatch 는 사람이 열어 둔 PowerPoint 에 붙는다 — 무조건 Quit 하면 그 사람의 창까지 꺼진다
     #    (2026-09-30 연구자: 「ppt 열면 자꾸 알아서 꺼버리냐」). 내가 띄운 경우에만 끈다.
+    # ⛔ 원본이 아니라 «복사본»을 연다(2026-10-07): 사람이 같은 덱을 열어 두었으면 원본 Open 이 그 창을 가리키고
+    #    끝의 Close 가 그 창을 닫으며 OneDrive 공동편집이 두 판을 합쳐 저장했다(하네스 덱 글상자 두 벌, 두 번).
+    import shutil, tempfile
+    tmpdir = tempfile.mkdtemp(prefix="render_copy_")
+    copy = Path(tmpdir) / ("render_copy" + pptx.suffix)
+    shutil.copyfile(pptx, copy)
     app = win32com.client.Dispatch("PowerPoint.Application")
     had_open = app.Presentations.Count > 0
-    pres = app.Presentations.Open(str(pptx), WithWindow=False)
+    pres = app.Presentations.Open(str(copy), True, False, False)   # ReadOnly, 창 없음
     try:
         for i, slide in enumerate(pres.Slides, start=1):
             slide.Export(str(dst / f"{i:02d}.png"), "PNG", WIDTH,
@@ -79,6 +85,7 @@ def render(pptx, png_dir):
         pres.Close()
         if not had_open and app.Presentations.Count == 0:
             app.Quit()
+        shutil.rmtree(tmpdir, ignore_errors=True)
     return dst
 
 

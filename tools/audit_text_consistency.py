@@ -35,6 +35,8 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # 이 부류는 정상인 경우가 많아 실패로 세지 않는다
 SOFT = {'문단 끝 종결부호 없음', '본문 이중 공백', '영문 1회 등장 소문자 장단어'}
+# 성이 두 번 겹치는 실제 저자(인용될 때 「X X」로 찍힌다). 새 사례는 여기에 더한다.
+DOUBLED_SURNAMES = {'Tchetgen'}
 
 # 정상 문서에는 나올 수 없는 글자열만. 맞춤법 검사기가 아니므로
 # "로써/로서", "다르다/틀리다" 처럼 문맥이 필요한 것은 넣지 않는다(오탐만 는다).
@@ -74,16 +76,56 @@ def read_hwpx(path):
     return body, cells
 
 
+def _para_text_with_sup(p):
+    """위첨자 run 을 <sup>…</sup> 로 감싼 문단 글자.
+
+    2026-10-11 실측: AJE 원고(위첨자 인용)를 p.text 로 읽으면 인용 번호가 앞 낱말에 붙은 숫자가
+    되어 CITE_RE 가 하나도 못 보고, 대신 묶어 넣은 보충자료의 [n] 만 보여 「미인용 41건·결번·첫인용
+    역순」이 떴다 — 세 빌드 내내 «거짓양성»으로 넘겼다. 위첨자 서식을 글자로 되살리면 .md 원고와 같은
+    경로(<sup>)로 검사된다. 서식이 run 에 없고 스타일에만 있으면 못 본다(알려진 한계).
+    """
+    return _para_text(p, sup=True)
+
+
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+EQ = "[수식]"
+
+
+def _para_text(p, sup=False):
+    """문단 글자를 «문서 순서대로» — run · 하이퍼링크 · 인라인 수식(OMML).
+
+    p.runs 는 수식을 건너뛰어 「그러면 x, y, z 이다」가 「그러면 , ,  이다」로 읽혔고, 문장부호 앞 공백·이중 공백이
+    결함으로 떴다(2026-10-14 수업 덱 증명연습). 수식은 자리표 [수식] 으로 둔다 — m:t 를 이어 붙이면
+    「x = 1nxi」 같은 가짜 낱말이 생긴다.
+    """
+    from docx.text.run import Run
+    out = []
+    for el in p._p.iterchildren():
+        if el.tag == _W + "r":
+            r = Run(el, p)
+            t = r.text
+            if sup and t and r.font.superscript and re.fullmatch(r"[0-9,\-–\s]+", t):
+                out.append("<sup>%s</sup>" % t)
+            else:
+                out.append(t)
+        elif el.tag == _W + "hyperlink":
+            out.append("".join(Run(r, p).text for r in el.iter(_W + "r")))
+        elif el.tag in (_M + "oMath", _M + "oMathPara"):
+            out.append(EQ)
+    return "".join(out)
+
+
 def read_docx(path):
     from docx import Document
     doc = Document(path)
-    body = [p.text for p in doc.paragraphs if p.text.strip()]
+    body = [_para_text_with_sup(p) for p in doc.paragraphs if p.text.strip()]
     cells = []
     for table in doc.tables:
         for row in table.rows:
             for cell in row.cells:
                 # 한 셀 안의 여러 문단도 줄바꿈이다 — hwpx와 같은 규칙
-                t = "\n".join(p.text for p in cell.paragraphs)
+                t = "\n".join(_para_text(p) for p in cell.paragraphs)
                 if t.strip():
                     cells.append(t)
     return body, cells
@@ -236,7 +278,9 @@ def audit(body, cells, terms=(), rendered=True):
         # 저자명 첫 글자는 라틴 대문자 **또는 한글**이다. [A-Z]만 보면 국문 문헌
         # (예: "9. 교육부. 교권보호위원회 ...")이 통째로 안 잡혀, 정상적으로 인용된
         # [9]·[10]이 "존재하지 않는 인용번호"로 보고된다 — 2026-08-10 실제 오탐.
-        m = re.match(r'^\s*(\d{1,3})\.\s+[A-Z가-힣]', t)
+        # 2026-10-11: 소문자·악센트 성(van der Laan, İlhan)도 저자다 — [A-Z]만 보면 그 항목들이 «결번»이 되고
+        # 그 인용이 «존재하지 않는 번호»가 된다(AJE 원고에서 6건 오탐). 글자면 된다(숫자·밑줄 제외).
+        m = re.match(r'^\s*(\d{1,3})\.\s+(?=[^\W\d_])', t)
         # 국문 양식의 «중간제목»(1. 자료와 대상)이 여기 걸린다. 참고문헌 한 항목은
         # 저자·제목·지면을 담아 길고 문장부호가 여럿이지만 절 제목은 짧다 -- 그 차이로
         # 가른다(2026-09-04 실측: 절 제목 6개가 통째로 «미인용 참고문헌»이 됐다).
@@ -377,6 +421,14 @@ def audit(body, cells, terms=(), rendered=True):
         # `Tel: +82-10-xxxx-xxxx` 하나 때문에 이 검사가 «매 빌드마다» 떴다(260921·260929 동일).
         r'\+\d{1,3}[-\d]{6,}',
         r'(?:Tel|TEL|Fax|FAX|전화|팩스)\s*[:：]?\s*\+?[\d\-]{7,}',
+        # 기관 관리번호 — 영문 머리 + 하이픈 마디 셋 이상. 2026-10-12 실측: 자료 승인번호
+        # `KDCA-12-02-CA-2026-000257` 의 「12-02」가 두 자리 범위로 잡혀 이 검사가 매 빌드 실패했다.
+        r'\b[A-Z]{2,}(?:-[A-Z0-9]+){2,}\b',
+        # 번호 표시(#·No.·번호) 뒤의 「숫자-숫자」는 범위가 아니라 번호다 — 2026-10-15 코호트 원고:
+        # NHANES 윤리 승인 `#98-12, #2005-06` 을 범위로 읽어 매 빌드 실패.
+        r'(?:#|\bNo\.?|\bno\.|\bNr\.?|번호)\s*\d+(?:-\d+)+',
+        # 판 번호: 점으로 이은 숫자 뒤의 하이픈 마디(R 패키지 `survey 4.4-2`, `1.10-12`)
+        r'\b\d+(?:\.\d+)+-\d+\b',
     )
 
     def iso_mask(t):
@@ -396,8 +448,11 @@ def audit(body, cells, terms=(), rendered=True):
           lambda m: '공백 있음' if (m.group(1) or m.group(2)) else '공백 없음', body)
     # 연도(19xx·20xx)는 콤마를 안 찍는 게 정상이므로 제외한다.
     # ':' 바로 뒤 4자리도 제외 — 수량이 아니라 «코드»다(EPSG:5179, 포트 등). 콤마를 찍으면 틀린다.
+    # 라틴 문자 바로 뒤 4자리도 제외 — 이메일·ID 다(`user1234@univ.ac.kr`, 2026-10-09: 표지표의 발표자
+    # 이메일 하나로 T4 원고가 «매 빌드마다» 실패했다).
+    # '-' 앞뒤 4자리도 제외 — 전화번호다(010-xxxx-xxxx, 2026-10-16: 표지표의 발표자 휴대전화).
     mixed('4자리 수 천단위 콤마 혼용',
-          r'(?<![\d,.:])(\d,\d{3}|(?!19\d\d|20\d\d)\d{4})(?![\d,.%])',
+          r'(?<![\d,.:A-Za-z-])(\d,\d{3}|(?!19\d\d|20\d\d)\d{4})(?![\d,.%@-])',
           lambda m: '콤마' if ',' in m.group(1) else '없음', cells)
 
     # -- 마크다운 잔재 (생성된 문서에 «서식 기호가 글자로» 찍힌 것) --
@@ -452,6 +507,10 @@ def audit(body, cells, terms=(), rendered=True):
         for m in re.finditer(r'\b([A-Za-z]{3,})\s+\1\b', t):
             if (is_citation and m.group(1)[0].isupper()
                     and re.match(r'\s+[A-Z][a-z]{2,9}\b', t[m.end():])):
+                continue
+            # 겹친 성(姓)은 실제 이름이다 -- 「Tchetgen Tchetgen EJ」. 서지 문단이 아닌 본문 인용
+            # (「Tchetgen Tchetgen and colleagues」)에서도 매 빌드 결함으로 떴다(2026-10-12 teacher).
+            if m.group(1) in DOUBLED_SURNAMES:
                 continue
             add('영문 중복 단어', '#%d' % i, m.group(0))
         for m in re.finditer(r'([가-힣]{2,})\s+\1(?![가-힣])', t):

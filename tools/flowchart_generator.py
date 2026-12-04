@@ -27,6 +27,25 @@ import matplotlib.patches as mpatches
 from matplotlib.font_manager import FontProperties
 from matplotlib.textpath import TextPath
 
+# Every file this tool writes carries FINGERPRINT in its metadata (PNG tEXt "Software",
+# PDF "Creator"; python-docx and Word keep PNG bytes as they are). audit_flowchart_source.py
+# reads it back from the figure above a flowchart caption in a manuscript or supplement
+# and fails when it is missing -- 2026-10-15: flowcharts drawn early by a pipeline in
+# ggplot kept reaching drafts and were replaced only when the researcher asked
+# («왜 자꾸 내가 말해야지만 flowchart 도구를 사용하지?»). A rule could not stop that; a
+# check at build time can.
+FINGERPRINT = "kanglab flowchart_generator"
+
+
+def _fingerprint(outpath):
+    ext = str(outpath).lower().rsplit(".", 1)[-1]
+    if ext == "png":
+        return {"Software": FINGERPRINT}
+    if ext in ("pdf", "svg"):
+        return {"Creator": FINGERPRINT}
+    return None
+
+
 # Layout constants shared by the fitter and the drawing pass.
 MARGIN_L = 0.75          # left margin (data coords)
 GUTTER   = 1.55          # gap between the two columns
@@ -142,7 +161,7 @@ def _enforce_fit(boxes, excls, left_w, right_w, width_in, font_family, font_size
 
 def make_flowchart(steps, outpath, dpi=300, width_in=6.5,
                    font_size=9, font_family="Arial",
-                   left_w=4.5, right_w=4.0, autofit=True):
+                   left_w=4.5, right_w=4.0, autofit=True, line_h=None):
     """
     Parameters
     ----------
@@ -166,6 +185,11 @@ def make_flowchart(steps, outpath, dpi=300, width_in=6.5,
         at their defaults, so figures that render correctly today do not reflow.
         Set False to reproduce the pre-2026-08-23 behaviour exactly (text that is
         too long then overflows the border silently, which is what this fixes).
+    line_h : float or None — height per text line in data coords (default 0.40).
+        0.40 is fixed regardless of font_size/width_in, so a large font on a
+        narrow figure runs text past the box top and bottom (a deck
+        2026-10-20: font 13 at width 5.4 in, three-line boxes overflowed).
+        Rough guide: font_size * 1.4 / 72 * TOTAL_W / width_in (TOTAL_W ~ 11.5).
     """
 
     # ── Layout parameters (data coords) ──
@@ -238,7 +262,7 @@ def make_flowchart(steps, outpath, dpi=300, width_in=6.5,
     LEFT_CX    = MARGIN_L + LEFT_W / 2
     RIGHT_CX   = MARGIN_L + LEFT_W + GUTTER + RIGHT_W / 2
     TOTAL_W    = MARGIN_L + LEFT_W + GUTTER + RIGHT_W + MARGIN_R
-    LINE_H     = 0.40         # height per text line
+    LINE_H     = 0.40 if line_h is None else line_h   # height per text line
     PAD_V      = 0.2          # vertical padding inside box (total)
     GAP_V      = 0.5          # vertical gap between rows (connector space)
 
@@ -409,7 +433,8 @@ def make_flowchart(steps, outpath, dpi=300, width_in=6.5,
 
     # ── Save ──
     fig.savefig(outpath, dpi=dpi, bbox_inches="tight",
-                facecolor="white", edgecolor="none", pad_inches=0.02)  # tight margins
+                facecolor="white", edgecolor="none", pad_inches=0.02,  # tight margins
+                metadata=_fingerprint(outpath))
     plt.close(fig)
     print(f"Saved: {outpath}")
 
@@ -439,9 +464,13 @@ def make_split_flowchart(trunk, arms, outpath, dpi=300, font_size=10,
     ----------
     trunk : list of {"box": str, "exclude": str|None}, same semantics as
         make_flowchart: step[i]["exclude"] explains step[i-1] -> step[i].
-    arms : list of exactly two dicts, left then right:
+    arms : list of two or more dicts, left to right:
         {"box": str|None, "exclude": str|None, "final": str, "outcomes": [str, ...]}
         "exclude" explains box -> final. "outcomes" may be empty.
+        2026-10-10: three or more arms are allowed (한 덱 — 비교군 둘 + 음성대조군 하나를
+        «분석 대상» 아래 나란히). Exclusion boxes sit outside the OUTER arms only; a middle arm with
+        an exclusion raises, because its box would land on the neighbouring arm. Two-arm geometry is
+        unchanged (regression-checked against the pre-change module on the two existing charts).
         "box": None on BOTH arms -> the split lands directly on the final boxes. Use it when every
         exclusion is done once on the trunk (2026-10-02 한 코호트 결과 덱: arm-side exclusion boxes made the
         chart 8.3 in wide; one trunk exclusion box gives a narrow chart that fits a manuscript page).
@@ -452,8 +481,10 @@ def make_split_flowchart(trunk, arms, outpath, dpi=300, font_size=10,
     never has to shrink (CORE §2①). Exclusion text is left-aligned, population
     text centred (McGirr style). Use "n = 1,234" with spaces.
     """
-    if len(arms) != 2:
-        raise ValueError("make_split_flowchart draws exactly two arms (got %d)" % len(arms))
+    if len(arms) < 2:
+        raise ValueError("make_split_flowchart needs at least two arms (got %d)" % len(arms))
+    if any(a.get("exclude") for a in arms[1:-1]):
+        raise ValueError("only the outer arms may carry an exclusion box (a middle one would overlap its neighbour)")
     fs = font_size
     LH = fs * 1.42 / 72.0            # line height, inches
     PV, PH = 0.08, 0.14              # box padding (each side), inches
@@ -483,9 +514,11 @@ def make_split_flowchart(trunk, arms, outpath, dpi=300, font_size=10,
         A.append(dict(core=core, half=half, ew=ew, ow=ow, out_total=out_total))
     # outer extent: exclusion sits outside the spine boxes
     outL = max(A[0]["half"], A[0]["core"] / 2 + (EXC_GAP + A[0]["ew"] if A[0]["ew"] else 0))
-    outR = max(A[1]["half"], A[1]["core"] / 2 + (EXC_GAP + A[1]["ew"] if A[1]["ew"] else 0))
-    xL = M + outL
-    xR = xL + A[0]["half"] + GAP_H + A[1]["half"]
+    outR = max(A[-1]["half"], A[-1]["core"] / 2 + (EXC_GAP + A[-1]["ew"] if A[-1]["ew"] else 0))
+    xs = [M + outL]                  # arm centres, left to right
+    for k in range(1, len(arms)):
+        xs.append(xs[-1] + A[k - 1]["half"] + GAP_H + A[k]["half"])
+    xL, xR = xs[0], xs[-1]
     W = xR + outR + M
     xc = (xL + xR) / 2
     tcore = max(bw(s["box"]) for s in trunk)
@@ -530,7 +563,7 @@ def make_split_flowchart(trunk, arms, outpath, dpi=300, font_size=10,
     top_arm = ybar + 0.20
     line(xc, y, xc, ybar)
     line(xL, ybar, xR, ybar)
-    for x in (xL, xR):
+    for x in xs:
         line(x, ybar, x, top_arm, head=True)
     # ── arms: same row tops so the two cohorts read as parallel ──
     no_arm_box = not any(a.get("box") for a in arms)
@@ -541,7 +574,7 @@ def make_split_flowchart(trunk, arms, outpath, dpi=300, font_size=10,
     gap_a = 0.0 if no_arm_box else max(0.34, ex_h + 0.16)
     fin_top = top_arm + arm_h + gap_a
     fin_h = max(bh(a["final"]) for a in arms)
-    for k, (a, g, x) in enumerate(zip(arms, A, (xL, xR))):
+    for k, (a, g, x) in enumerate(zip(arms, A, xs)):
         if not no_arm_box:
             box("arm", x, top_arm, g["core"], a["box"])
             line(x, top_arm + bh(a["box"]), x, fin_top, head=True)
@@ -559,7 +592,7 @@ def make_split_flowchart(trunk, arms, outpath, dpi=300, font_size=10,
         box("final", x, fin_top, g["core"], a["final"], lw=1.8 if emph_final else 1.0)
     # ── outcomes ──
     H = fin_top + fin_h
-    for a, g, x in zip(arms, A, (xL, xR)):
+    for a, g, x in zip(arms, A, xs):
         outs = a.get("outcomes", [])
         if not outs:
             continue
@@ -597,7 +630,8 @@ def make_split_flowchart(trunk, arms, outpath, dpi=300, font_size=10,
             else:
                 ax.plot([x1, x2], [y1, y2], color="black", lw=1.1, zorder=1,
                         solid_capstyle="projecting")   # 꺾이는 모서리를 메운다
-    fig.savefig(outpath, dpi=dpi, facecolor="white", edgecolor="none")
+    fig.savefig(outpath, dpi=dpi, facecolor="white", edgecolor="none",
+                metadata=_fingerprint(outpath))
     plt.close(fig)
     print(f"Saved: {outpath}")
     return {"boxes": geo, "W": W, "H": H}

@@ -20,9 +20,10 @@ Checks
                                each rule cell by cell); more means inside rules
   3. split tables              a table continuing across a page break
   4. blank pages               usually a page break inside a skipped section
-  5. numbers                   every numeric token in each source xlsx must appear
-                               in the rendered document (thousands separators
-                               normalised - "19,959" is one number, not two)
+  5. numbers                   how much of each source xlsx appears in the rendered
+                               document (thousands separators normalised - "19,959"
+                               is one number, not two). Reported, not failed, unless
+                               --strict-sources (see source_finding)
   6. body vs tables            every "x.xx [lo-hi]" estimate cited in the text must
                                exist as "x.xx (lo-hi)" in some table
 
@@ -80,6 +81,28 @@ def count_rules(page):
                 elif abs(a.y - b.y) < 0.5 and abs(a.x - b.x) > 6:
                     h += 1
     return v, h
+
+
+def first_hrule_y(page):
+    """Top y of the highest horizontal rule on the page (None if there is none)."""
+    ys = []
+    for drawing in page.get_drawings():
+        for item in drawing["items"]:
+            if item[0] == "re" and item[1].height < 2 and item[1].width > 6:
+                ys.append(item[1].y0)
+            elif item[0] == "l" and abs(item[1].y - item[2].y) < 0.5 and abs(item[1].x - item[2].x) > 6:
+                ys.append(item[1].y)
+    return min(ys) if ys else None
+
+
+## 표 넘김 판정에서 «새 표·새 패널의 시작»으로 보는 줄. 2026-10-12 teacher: 쪽 맨 위에 앞 표의 각주 한 줄이
+## 넘어오고 그 아래 「Table S3.」이 시작된 쪽, 「(C) …」 패널 제목으로 시작한 쪽을 「머리행 반복 없는 넘김」으로 잡았다.
+## 첫 줄만 보던 것을 «첫 가로줄 위의 모든 줄»로 넓혔다 — 진짜 넘김이면 첫 가로줄 위에 캡션이 올 수 없다.
+NEW_TABLE = re.compile(r"^\s*(Table|eTable|Supplementary|표|\([A-Z]\)\s)", re.I)
+
+
+def starts_new_table(lines_above_rule):
+    return any(NEW_TABLE.match(l) for l in lines_above_rule)
 
 
 ## ⭐ 아래 둘은 «순수함수»다 — Word COM·PDF 없이 시험된다(`verify_tables_selftest.py`).
@@ -148,6 +171,25 @@ def _sheet_rows(path):
             yield row
 
 
+## 5번 검사의 판정 — «순수함수»(selftest 가 렌더 없이 시험한다).
+## ⭐ 2026-10-15: 「xlsx 숫자가 문서에 없다」를 FAIL 로 세던 것을 «정보·경고»로 내렸다. 한 원고 세션에서
+##   워크북 10개가 전부 FAIL 이 되어 총평이 늘 FAIL(10)이었고, 정작 의미 있는 검사(본문 추정치↔표 = 6번,
+##   신선도 = 0번)는 PASS 였다. 산출 워크북에는 원고에 싣지 않는 수(전체 정밀도·중간 단계)가 정상적으로 있다.
+##   그래서 «얼마나 실렸나»(덮임 비율)를 적고 판정은 사람이 한다. 표를 «그대로 옮겨야 하는» 빌더는
+##   --strict-sources 로 예전처럼 FAIL 을 받는다.
+LOW_COVERAGE = 0.5      # 이보다 적게 실린 워크북은 「원고 표가 아닌 듯」 — --xlsx-dir 를 좁히라고 말한다
+
+
+def source_finding(rendered, want):
+    """(kind, 덮임 비율, 빠진 토큰 목록). kind: ok · partial(대부분 실렸는데 일부 빠짐) · unused(거의 안 실림)."""
+    total = sum(want.values())
+    missing = sorted(t for t in want if rendered[t] < 1)
+    if not missing:
+        return "ok", 1.0, []
+    cov = sum(n for t, n in want.items() if rendered[t] >= 1) / total if total else 0.0
+    return ("unused" if cov < LOW_COVERAGE else "partial"), cov, missing
+
+
 def xlsx_tokens(path):
     """Numeric tokens in a workbook, excluding column 0 (row labels)."""
     out = Counter()
@@ -174,6 +216,8 @@ def main():
                          "(the xlsx dir and the builders beside the .docx are checked anyway)")
     ap.add_argument("--skip-freshness", action="store_true",
                     help="do not fail when the build is older than its inputs")
+    ap.add_argument("--strict-sources", action="store_true",
+                    help="FAIL when an xlsx number is absent from the document (default: report only)")
     args = ap.parse_args()
 
     import fitz
@@ -245,6 +289,12 @@ def main():
         top = min((b["bbox"][1] for b in blocks if b.get("lines")), default=1e9)
         if top >= 130:
             continue                              # not flush to the top of the page
+        rule_y = first_hrule_y(doc[i + 1])
+        above = ["".join(s["text"] for s in l["spans"]).strip()
+                 for b in blocks for l in b.get("lines", [])
+                 if rule_y is not None and l["bbox"][3] <= rule_y + 1]
+        if starts_new_table(above):
+            continue                              # a caption or panel label opens this page's first table
         prev_lines = {l.strip() for l in this_txt.split("\n")}
         (split_ok if lines_next[0] in prev_lines else split_bad).append(i + 2)
     print("3. continuation pages: %s repeat the header, %s do not"
@@ -268,19 +318,24 @@ def main():
     full = " ".join(p.get_text().replace("\n", " ") for p in doc)
     flat = norm_numeric(full)      # 근거는 norm_numeric() 머리말에 있다
 
-    # 5. every source number present
+    # 5. source numbers - how much of each workbook made it into the document (report; FAIL only if --strict-sources)
     if args.xlsx_dir:
-        print("5. source numbers")
+        print("5. source numbers%s" % ("" if args.strict_sources else "  (report only - pass --strict-sources to fail)"))
         rendered = Counter(NUM.findall(flat))
         for path in sorted(glob.glob(os.path.join(args.xlsx_dir, args.xlsx_glob))):
             want = xlsx_tokens(path)
-            missing = {t: n for t, n in want.items() if rendered[t] < 1}
+            kind, cov, missing = source_finding(rendered, want)
             name = os.path.basename(path)
-            if missing:
-                print("   MISSING from %s: %s" % (name, sorted(missing)[:12]))
-                failures.append("%s has numbers absent from the document" % name)
+            if kind == "ok":
+                print("   ok    %s (%d tokens)" % (name, sum(want.values())))
+                continue
+            if kind == "unused":
+                print("   info  %s: %.0f%% in the document - not a manuscript table? narrow --xlsx-dir"
+                      % (name, 100 * cov))
             else:
-                print("   ok  %s (%d tokens)" % (name, sum(want.values())))
+                print("   warn  %s: %.0f%% in the document, absent: %s" % (name, 100 * cov, missing[:12]))
+            if args.strict_sources:
+                failures.append("%s has numbers absent from the document" % name)
     else:
         print("5. source numbers: skipped (pass --xlsx-dir)")
 

@@ -46,7 +46,8 @@ HAS_KIT = re.compile(r"docx_kit|docx-editing")
 # 정본·껍데기는 당연히 직접 쓴다.
 EXEMPT = re.compile(r"skills[/\\]docx-editing[/\\]scripts[/\\]|"
                     r"agent[/\\]tools[/\\](md_to_docx|manuscript_table|brief_builder)\.py$|"
-                    r"docx_kit")
+                    r"docx_kit|"
+                    r"[/\\]test_[^/\\]*\.py$|[/\\]Temp[/\\]claude[/\\]")   # 시험·세션 scratchpad — 산출물 빌더가 아니다
 
 MSG = """\
 이 파일은 python-docx로 문서를 «조립»하는데 docx-editing 스킬을 쓰지 않습니다.
@@ -72,6 +73,29 @@ brief_table(격자·색 헤더). 자세한 것은 SKILL.md.
 
 ⚠️ 정말 직접 조립해야 하면 그대로 진행하십시오. 이 훅은 막지 않습니다.
 """
+
+
+def _seen_this_session(session_id, path):
+    """이 세션에서 이 파일로 이미 한 번 알렸으면 True(그리고 처음이면 기록한다).
+
+    2026-10-15 한 원고 — kit 이전에 만든 빌더를 고칠 때마다 같은 안내가 매번 떴다. 안내는 한 번이면 된다.
+    세션 id 가 없으면(직접 실행·시험) 기록하지 않고 매번 알린다."""
+    if not session_id:
+        return False
+    try:
+        import tempfile
+        d = os.environ.get("CLAUDE_HOOK_STATE") or os.path.join(tempfile.gettempdir(), "claude_hook_state")
+        os.makedirs(d, exist_ok=True)
+        f = os.path.join(d, "docx_kit_%s.txt" % re.sub(r"[^A-Za-z0-9_-]", "", str(session_id))[:64])
+        key = os.path.normcase(os.path.abspath(path))
+        seen = set(open(f, encoding="utf-8").read().splitlines()) if os.path.exists(f) else set()
+        if key in seen:
+            return True
+        with open(f, "a", encoding="utf-8") as fh:
+            fh.write(key + "\n")
+    except Exception:
+        return False
+    return False
 
 
 def _run(payload):
@@ -100,6 +124,8 @@ def _run(payload):
         if not (USES_DOCX.search(text) and BUILDS.search(text)):
             return 0
         if HAS_KIT.search(text):
+            return 0
+        if _seen_this_session(payload.get("session_id"), path):
             return 0
 
         sys.stderr.write(MSG.format(path=path))

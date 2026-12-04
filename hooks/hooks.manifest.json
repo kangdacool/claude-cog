@@ -35,6 +35,20 @@
    "why": "근거 없는 「자료가 없다」·「확인 부탁」을 한 번 되돌린다 — 「열어 본 곳:」 또는 「못 열었다」가 있으면 통과 (2026-09-26)"
   },
   {
+   "event": "Stop",
+   "matcher": null,
+   "runner": "python",
+   "script": "audit_loop_guard.py",
+   "why": "감사 뒤 산출물을 고치고 다시 감사하지 않았거나 마지막 감사에 FAIL 이 남았으면 한 번 되돌린다 — 「재감사: <이유>」 줄이 있으면 통과 (2026-10-30)"
+  },
+  {
+   "event": "Stop",
+   "matcher": null,
+   "runner": "python",
+   "script": "test_claim_guard.py",
+   "why": "코드를 고친 턴에 「완료·끝났·모두 통과」를 말했는데 마지막 시험에 실패가 남았거나, 시험 뒤 고쳤거나, 시험이 없으면 한 번 되돌린다 — 「시험: …」 줄이 있으면 통과 (2026-12-03 travelcut)"
+  },
+  {
    "event": "PostToolUse",
    "matcher": "ExitPlanMode",
    "runner": "node",
@@ -43,23 +57,51 @@
   },
   {
    "event": "PreToolUse",
-   "matcher": "Bash|PowerShell",
+   "matcher": "Bash|PowerShell|mcp__claude_ai_Gmail__(send_message|create_draft|update_draft|reply|forward)",
    "runner": "python",
    "script": "dispatch.py",
    "args": [
     "PreToolUse"
    ],
-   "why": "파이썬 가드 전부를 한 프로세스에서 — 표는 dispatch.py TABLE"
+   "why": "파이썬 가드 전부를 한 프로세스에서 — 표는 dispatch.py TABLE / 메일 본문에 「내 작업 상태」가 섞이면 막는다(outbound_body_guard, 2026-10-18 사고). matcher 에 메일 도구가 «함께» 있어야 돈다."
   },
   {
    "event": "PostToolUse",
-   "matcher": "Bash|Write|Edit",
+   "matcher": "Bash|PowerShell|Write|Edit",
    "runner": "python",
    "script": "dispatch.py",
    "args": [
     "PostToolUse"
    ],
    "why": "파이썬 가드 전부를 한 프로세스에서 — 표는 dispatch.py TABLE"
+  },
+  {
+   "event": "PreCompact",
+   "matcher": null,
+   "runner": "python",
+   "script": "log_freshness_guard.py",
+   "why": "압축·클리어 전에 SESSION_LOG 가 갱신됐나 — 낡았으면 압축 때 경고, 압축·클리어 뒤 새 맥락에 원 기록 경로와 함께 알림 (2026-12-04)"
+  },
+  {
+   "event": "SessionEnd",
+   "matcher": null,
+   "runner": "python",
+   "script": "log_freshness_guard.py",
+   "why": "압축·클리어 전에 SESSION_LOG 가 갱신됐나 — 낡았으면 압축 때 경고, 압축·클리어 뒤 새 맥락에 원 기록 경로와 함께 알림 (2026-12-04)"
+  },
+  {
+   "event": "SessionStart",
+   "matcher": null,
+   "runner": "python",
+   "script": "log_freshness_guard.py",
+   "why": "압축·클리어 전에 SESSION_LOG 가 갱신됐나 — 낡았으면 압축 때 경고, 압축·클리어 뒤 새 맥락에 원 기록 경로와 함께 알림 (2026-12-04)"
+  },
+  {
+   "event": "SessionStart",
+   "matcher": null,
+   "runner": "python",
+   "script": "log_health_hook.py",
+   "why": "SESSION_LOG 진입점 검사 — 맨 위 블록이 낡았거나·순서가 섞였거나·상태 제목이 쌓였으면 새 맥락에 알림. 판정은 agent/tools/log_health.py (2026-12-04)"
   }
  ]
 }

@@ -22,6 +22,16 @@ CORE §2①: "글씨를 항상 너무 작게 만든다. 사고 5회, '너무 크
           «한두 장만» 뜨면 그건 진짜 축소 배치다 — 글씨를 줄이지 말고 그림을 키운다.
           단 «설명용 그림»(장비 사진·부위 지도)은 대체 텍스트를 「설명용 …」으로 시작하게
           두면 바닥이 0.60 으로 낮아진다(pptx 만 — ILLUSTRATION_FLOOR 주석).
+          ⭐ 2026-10-15: 배율만으로 FAIL 하지 않는다 — **놓인 크기에서 글자가 몇 pt 인가**를 잰다.
+          두 원고 세션이 쪽 폭(6.5in)에 꽉 채운 그림(8in 원본 → 0.75×, 6.89in → 0.94×)을 FAIL 로 받고
+          「키워라」는 답을 들었다. 쪽 폭보다 큰 그림은 줄일 수밖에 없으니 배치가 아니라 그림이 문제다.
+          그래서 축소 배치를 찾으면 Windows 내장 OCR 로 단어 상자 높이를 재 «놓인 크기의 글자 pt»를 낸다
+          (baked_pt — 단어 높이 ≈ 0.77 × 글자 pt, 글꼴 셋 × 7–14pt × 150/300dpi 보정, 0.72–0.82).
+            · 그 pt 가 캡션 바닥 미만 → SCALE (FAIL) — 진짜 작은 글씨는 그대로 잡는다
+            · 바닥 이상            → redraw (경고) — 「놓일 폭으로 다시 그려라」, 쪽 폭을 채웠으면 그렇게 적는다
+            · OCR 을 못 쓰면      → 쪽 폭을 채운 그림만 redraw(잴 수 없다고 적는다), 나머지는 예전대로 SCALE
+          이 값은 dpi 메타데이터와 무관하다(px 높이 × 놓인 폭 / px 폭) — 위 「거짓 dpi」에도 맞게 나온다.
+  [BAKED] (poster 프로파일만) 제 크기로 놓인 그림 «안» 글자가 바닥 미만 — OCR 로 잰다. 보정·이유는 BAKED_TOL 주석
   [SRC]   R/Python 플롯 소스의 크기 리터럴(cex=, size=, fontsize=)이 바닥값 미만
 
 Usage:
@@ -56,8 +66,18 @@ PROFILES = {
     # 학술대회 포스터는 벽에서 읽는다. slide-ko(본문 16)로 검사하면 18pt 포스터가
     # 그냥 통과한다 — 2026-08-11에 이 프로파일이 없어 실제로 그렇게 돌고 있었다.
     # 바닥값 24는 poster_rules.md의 규칙(kf()의 assert와 같은 값)이다.
-    "poster": dict(body=24, title=42, caption=24),
+    "poster": dict(body=24, title=42, caption=24, baked=True),
 }
+## [BAKED] 제자리(native) 크기로 놓인 그림 «안» 글자도 잰다 — 포스터만(baked=True).
+## 2026-10-31 IMCVP 포스터: 그림을 배치 크기 그대로 저장해 [SCALE] 이 안 돌았고, ggplot th(24)의 축 글씨가
+## base−2 = 22pt 였다. 빌더 게이트는 텍스트 상자만, 이 도구는 축소 배치만 봐서 다섯 라운드 검토 동안 아무도 못 잡았다.
+## 보정(ragg·Arial·300dpi, 같은 그림 두 판): 24pt 축 글씨 → 22.8 로 읽힘(0.95×) · 22pt → 20.6–21.2(0.94–0.96×).
+## OCR_H_PER_PT 가 이 글꼴에서 약 5% 작게 읽으므로 바닥 × BAKED_TOL 아래만 FAIL 한다(0.92 → 24pt 바닥에서 22.1).
+## 슬라이드에 켜지 않은 이유: 논문 캡처·스크린숏은 원래 작은 글씨라 오탐이 쏟아진다 — 켜려면 «설명용» 표시부터.
+BAKED_TOL = 0.92
+## 판 폭의 이 비율보다 좁은 그림(로고·QR·학회 배지)은 안 잰다 — 첫 실물에서 대학 로고의 표어(VERITAS LUX MEA)가 17pt 로 걸렸다.
+## 포스터 그림은 단 폭(판의 약 40%)이라 12% 로 갈린다.
+BAKED_MIN_W = 0.12
 SCALE_FLOOR = 0.95      # native 대비 이 아래로 줄여 배치하면 구워진 글씨가 줄어든다
 ## «설명용 그림»(장비 사진·측정 부위 지도처럼 청중이 글씨를 «읽지» 않는 그림)은 바닥을 낮춘다.
 ## 2026-10-01 한 코호트 자료 소개 덱 13장: 연구자가 직접 키워 놓은 fNIRS 장비·ROI 그림이 0.94×·0.87× 로
@@ -74,6 +94,62 @@ def _is_illustration(sh):
     except Exception:
         return False
 SRC_FLOOR = 9           # 플롯 소스의 크기 리터럴 바닥값
+OCR_H_PER_PT = 0.77     # OCR 단어 상자 높이 / 글자 크기(pt) — 머리말 보정 참조
+FILL_TOL = 0.97         # 놓인 폭이 본문 폭의 이만큼 이상이면 「쪽 폭을 채웠다」
+
+
+def _ocr_word_heights(blob):
+    """그림 안 단어 상자 높이(px) 목록. OCR 을 못 쓰면 None."""
+    try:
+        import asyncio
+        from winrt.windows.media.ocr import OcrEngine
+        from winrt.windows.globalization import Language
+        from winrt.windows.graphics.imaging import BitmapDecoder
+        from winrt.windows.storage.streams import InMemoryRandomAccessStream, DataWriter
+
+        async def run():
+            st = InMemoryRandomAccessStream()
+            w = DataWriter(st)
+            w.write_bytes(blob)
+            await w.store_async()
+            st.seek(0)
+            bmp = await (await BitmapDecoder.create_async(st)).get_software_bitmap_async()
+            eng = (OcrEngine.try_create_from_language(Language("ko"))
+                   or OcrEngine.try_create_from_user_profile_languages())
+            r = await eng.recognize_async(bmp)
+            return [wd.bounding_rect.height for ln in r.lines for wd in ln.words if len(wd.text) >= 2]
+        return asyncio.run(run())
+    except Exception:
+        return None
+
+
+def baked_pt(blob, px_w, placed_in):
+    """놓인 크기에서 그림 안 글자의 pt(작은 쪽 25% 분위). 단어가 3개 미만이거나 OCR 이 없으면 None.
+    px 높이 × (놓인 폭 / px 폭) 이라 dpi 메타데이터가 거짓이어도 맞다."""
+    hs = _ocr_word_heights(blob)
+    if not hs or len(hs) < 3 or not px_w:
+        return None
+    hs = sorted(hs)
+    q = hs[len(hs) // 4]
+    return q * 72.0 * placed_in / px_w / OCR_H_PER_PT
+
+
+def judge_scale(blob, px_w, placed, nat, floor_pt, text_widths=(), where="body", label="image"):
+    """축소 배치 하나를 판정해 (where, kind, msg) 를 돌려준다. kind: SCALE(위반) · redraw(경고)."""
+    ratio = placed / nat
+    fill = next((w for w in text_widths if FILL_TOL * w <= placed <= 1.02 * w), None)
+    pt = baked_pt(blob, px_w, placed)
+    head = f"{label} placed at {ratio:.2f}× native ({placed:.2f}in vs {nat:.2f}in)"
+    fill_s = f" · 본문 폭 {fill:.2f}in 을 채웠다" if fill else ""
+    if pt is not None and pt < floor_pt:
+        return (where, "SCALE", f"{head} — 놓인 크기에서 글씨 ≈{pt:.1f}pt < {floor_pt}pt{fill_s}"
+                + (" (그림을 놓일 폭으로 다시 그려라)" if fill else ""))
+    if pt is not None:
+        return (where, "redraw", f"{head} — 글씨 ≈{pt:.1f}pt (바닥 {floor_pt}pt 이상){fill_s}. "
+                                 f"놓일 폭으로 다시 그리면 원래 크기로 들어간다")
+    if fill:
+        return (where, "redraw", f"{head}{fill_s} — 글씨 크기는 잴 수 없다(OCR 없음): 렌더로 확인")
+    return (where, "SCALE", f"{head} — 구워진 글씨가 그만큼 줄어든다")
 
 
 def audit_pptx(path, floors):
@@ -90,10 +166,18 @@ def audit_pptx(path, floors):
                     illus = _is_illustration(sh)
                     floor = ILLUSTRATION_FLOOR if illus else SCALE_FLOOR
                     if nat_w and placed / nat_w < floor:
-                        out.append((f"slide {i}", "SCALE", f"{sh.name!r} placed at "
-                                    f"{placed / nat_w:.2f}× native"
-                                    + (" (설명용 그림 바닥 0.60 도 밑돈다)" if illus
-                                       else " — 구워진 글씨가 그만큼 줄어든다")))
+                        if illus:
+                            out.append((f"slide {i}", "SCALE", f"{sh.name!r} placed at "
+                                        f"{placed / nat_w:.2f}× native (설명용 그림 바닥 0.60 도 밑돈다)"))
+                        else:
+                            out.append(judge_scale(sh.image.blob, sh.image.size[0], placed, nat_w,
+                                                   floors["caption"], where=f"slide {i}", label=repr(sh.name)))
+                    elif floors.get("baked") and not illus and placed >= BAKED_MIN_W * Emu(prs.slide_width).inches:
+                        pt = baked_pt(sh.image.blob, sh.image.size[0], placed)
+                        if pt is not None and pt < floors["caption"] * BAKED_TOL:
+                            out.append((f"slide {i}", "BAKED", f"{sh.name!r} 그림 안 글씨 ≈{pt:.1f}pt "
+                                        f"(OCR, 바닥 {floors['caption']}pt — 이 도구의 24pt 실측 ≈22.8) — "
+                                        "그림 스크립트의 글자 크기를 키워라(ggplot 축 글씨는 base_size−2)"))
                 except Exception:
                     pass
             # ⚠ 2026-09-30: run 크기만 보던 판은 크기를 «문단 기본값(pPr/defRPr)»에 두는 빌더(kit_mono)의
@@ -151,6 +235,8 @@ def audit_docx(path, floors):
                             seen.add(key)
                             out.append((f"table {t_i}", "RUN",
                                         f"{r.font.size.pt:g}pt < {floors['caption']}pt"))
+    text_widths = [Emu(s.page_width - s.left_margin - s.right_margin).inches for s in doc.sections
+                   if s.page_width and s.left_margin is not None and s.right_margin is not None]
     for shape in doc.inline_shapes:
         try:
             placed = Emu(shape.width).inches
@@ -163,9 +249,7 @@ def audit_docx(path, floors):
             dpi = (im.info.get("dpi") or (300, 300))[0] or 300
             nat = im.size[0] / dpi
             if nat and placed / nat < SCALE_FLOOR:
-                out.append(("body", "SCALE",
-                            f"image placed at {placed / nat:.2f}× native "
-                            f"({placed:.2f}in vs {nat:.2f}in)"))
+                out.append(judge_scale(part.blob, im.size[0], placed, nat, floors["caption"], text_widths))
         except Exception:
             pass
     return out
@@ -225,9 +309,10 @@ def main():
             print("   OK")
         for where, kind, msg in hits:
             print(f"   {kind:5s} {where:10s} {msg}")
-        total += sum(1 for _, k, _ in hits if k != "warn")
+        total += sum(1 for _, k, _ in hits if k not in ("warn", "redraw"))
 
-    print(f"\n{total} violation(s)  (warn = 캡션이면 의도일 수 있음, 종료코드에 미포함)")
+    print(f"\n{total} violation(s)  (warn = 캡션이면 의도일 수 있음 · redraw = 줄여 넣었지만 글씨는 바닥 이상, "
+          f"종료코드에 미포함)")
     print("글씨가 안 들어가면 **줄이지 말고 상자·그림을 키운다** (CORE §2①).")
     return 1 if total else 0
 

@@ -3,7 +3,7 @@
 """
 audit_term_collision.py — 각주(†)로 정의한 용어가 문서 다른 곳에서 다른 뜻으로 또 쓰이는지 찾는다.
 
-왜 있나 (teacher_violence_qol, 2026-08-11)
+왜 있나 (한 포스터 프로젝트, 2026-08-11)
   지도교수가 포스터를 보고 헷갈려했다: Figure 2 캡션 한 문장 안에서 "combined"가
   **wave 통합**("The combined estimate averages away a change")과 **결과변수 통합**
   ("Combined† = the three items below it") 두 뜻으로 쓰이고 있었다. 정의 자체는 어디서도

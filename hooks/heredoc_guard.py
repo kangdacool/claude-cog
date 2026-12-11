@@ -196,7 +196,7 @@ def py_c_nonascii(cmd):
 
 # ── `sed -i` 치환식의 `\n` — heredoc 과 같은 훼손, 또 다른 입구 ─────────────────────────
 #
-# WHY. 2026-10-11·12 KWCS/teacher 덱 빌더에서 두 번: 파이썬 문자열 안에 «글자 그대로의» `\n` 을 넣으려고
+# WHY. 2026-10-11·12 한 결과 덱 빌더에서 두 번: 파이썬 문자열 안에 «글자 그대로의» `\n` 을 넣으려고
 # `sed -i '...s/x/"노출이\\n"/' 01_build.py` 를 썼는데, 역슬래시가 한 겹 무너져 sed 가 «진짜 줄바꿈»을 넣었다 →
 # 문자열 리터럴이 두 줄로 쪼개졌다. heredoc 이 막힌 뒤 sed 로 우회한 셈이다.
 # ⚠ «코드 파일»(.py .R .js .ts .json .sql)을 고치는 sed -i 만 본다. 일반 텍스트의 줄바꿈 삽입이나 sed 읽기(-n p)는 막지 않는다.
@@ -308,7 +308,7 @@ def _run(payload):
                 "  1. Write the script to a file with the Write tool.\n"
                 "  2. Run that file:  python -X utf8 scratchpad/fix.py\n\n"
                 "한글·대시를 출력하면 -X utf8 이 없을 때 cp949 UnicodeEncodeError 로 죽는다\n"
-                "(2026-10-02 ohca, 10-13 보건의료경제학). `python -c` 한 줄도 같은 이유로 -X utf8 를 붙인다.\n"
+                "(2026-10-02 한 프로젝트, 10-13 다른 과제). `python -c` 한 줄도 같은 이유로 -X utf8 를 붙인다.\n"
                 % exe)
             return 2
 

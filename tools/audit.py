@@ -408,7 +408,7 @@ REGISTRY = [
          path=_tool("audit_deck_notes_sync.py"), auto=True,
          catches="노트의 말할 부분(「참고:」 앞)에만 있고 화면(글상자·표)에 없는 숫자 · 굵은 강조 줄의 숫자를 "
                  "노트가 말하지 않음 [의심]. 그림이 있는 장의 ①은 [참고](그림 속 숫자는 못 읽는다)"),
-    # 2026-10-20 KWCS/teacher 영문 구연덱: ppt-rules 에 「본문에 백업 0」이 있었는데 같은 날 「(backup)」을 또 넣었고,
+    # 2026-10-20 한 영문 구연덱: ppt-rules 에 「본문에 백업 0」이 있었는데 같은 날 「(backup)」을 또 넣었고,
     #   이어 화면·노트 정독에서 같은 부류 여섯이 나왔다 — 위 검사 전부가 통과시킨 것들. known-bad 4판 · known-good 1판 ·
     #   다른 연구 덱 둘로 시험했다(도구 머리말).
     dict(genres=["slide", "meeting", "class", "paper"], name="deck_meta",
@@ -829,7 +829,7 @@ REGISTRY = [
     # academic_prose 와 축이 다르다: 저쪽은 «문장», 이쪽은 낱말의 «소속»이다. 그리고 국문
     # 전용이다 — journal_fit·journal_term_census 는 PMC 영문 코퍼스라 국문 KCI 원고에는
     # 매번 「해당 없음」이 찍혔고, 그 자리가 2026-09-16 까지 비어 있었다.
-    # 그날 실측(한 원고): 「명세」를 model specification 뜻으로 썼는데 교과서 16건·JAMCH
+    # 그날 실측(한 원고): 「명세」를 model specification 뜻으로 썼는데 교과서 16건·목표 저널
     # 3건이 전부 «진료비청구명세서»였다. 사전에는 있는 말이라 맞춤법·문체 검사로는 안 잡힌다.
     dict(genres=["manuscript", "reading", "supplement", "brief", "report", "text", "abstract",
                  "teaching", "letter", "study"], name="ko_terms", lang="ko",
@@ -860,15 +860,15 @@ REGISTRY = [
                  "방법↔결과 8어절 중복 · 이웃 문단 첫머리 중복. 순서열을 찍어 주므로 `--exemplar DIR` 로 게재본과 나란히 본다. 전부 [의심]"),
     # 2026-09-16 신설 (한 원고) — 편집 라운드마다 표 행·결과 문장을 빼면서 고찰이 «결과에 없는 결과»를 말하게 될 수 있다.
     # 값 게이트(claim_*)는 값이 맞는지만 보고 «결과에 보고됐는지»는 안 본다. 연구자 「이런 부분도 audit 도구에 추가해봐」.
-    # 소음 실측: JAMCH 게재본 37편(PDF 추출) 중 27편 0건, 나머지 1–9건.
+    # 소음 실측: 목표 저널 게재본 37편(PDF 추출) 중 27편 0건, 나머지 1–9건.
     dict(genres=["manuscript", "reading", "supplement", "brief"], name="grounding",
          path=_tool("audit_grounding.py"), auto=True,
          catches="**고찰이 결과에 없는 결과를 말하는가** — 고찰·결론의 수치가 결과·표·그림·방법 어디에도 없다(인용 문장·연도·반올림 일치는 제외) · "
                  "「X를 제외한 분석에서」처럼 특정 분석을 가리키는데 그 핵심어가 결과 «본문»에 없다(표에만 있을 수 있음). 전부 [의심]"),
     # 2026-09-21 신설 (한 원고) — 연구자 인쇄본 피드백 넷이 전부 «표의 말»이었고(전체 주석에 별표·기준 시점 없음·
     # 각주 분량·영국식 철자) 구조·숫자·문장 검사는 그 판을 전부 통과시켰다. 고치기 전 판에서 16건, 고친 판에서 참고 2건.
-    # 2026-10-28 v2: 철자·「연도 없음」을 목표 저널 프로필로 판정(LHL 86% 영국식·표 제목 연도 11%) — v1 은 늘 미국식을 요구해
-    # Lancet 원고마다 철자 후보 10건이 떴고, 같은 칸에 진짜 결함(각주 약어 CI·NHANES 미정의 3건)이 묻혀 있었다.
+    # 2026-10-28 v2: 철자·「연도 없음」을 목표 저널 프로필로 판정(목표 저널 86% 영국식·표 제목 연도 11%) — v1 은 늘 미국식을 요구해
+    # 한 원고에서 매번 철자 후보 10건이 떴고, 같은 칸에 진짜 결함(각주 약어 CI·NHANES 미정의 3건)이 묻혀 있었다.
     dict(genres=["manuscript", "reading", "supplement", "brief"], name="table_notes",
          path=_tool("audit_table_notes_v2.py"), auto=True, no_ext=[".hwpx"],
          catches="**표 제목·각주의 말** — 표 전체 주석에 기호(*†)를 달았다(기호가 표 안 어느 칸에도 없다·제목 끝 기호) · "
@@ -948,6 +948,13 @@ REGISTRY = [
          catches="**목표 저널 출판본 표본(≥10편)으로 양식을 센 기록 JOURNAL_FORMAT.md 가 있는가** — 절·소절 번호, 초록 꼴, "
                  "키워드·분류, 감사의 글·자금·이해관계·자료공개·기여문, 참고문헌 꼴(수학: 정의·정리 번호) · 「판단:」 줄 없음 [FAIL] · "
                  "표본이 스크래치패드에만 [의심]. 만드는 명령: journal_format.py survey"),
+    # ⛔ 2026-12-09 연구자 체크리스트(주장 상한·좋은 논문·변수 선택 근거·단변수 분석·민감도는 필요할 때만, 민감도는 교란·왜곡·숨은 변수까지)
+    #    중 게이트가 없던 다섯을 원고 옆 카드 한 장으로. 칸이 «찼는지»만 본다 — 내용 판정은 사람·manuscript-audit.
+    dict(genres=["manuscript"], name="design_card",
+         path=_tool("design_card.py"), auto=True, skip_if=r"\[해당없음\]",
+         catches="**DESIGN_CARD.md 다섯 칸이 찼는가** — ① 설계·주장 상한 ② 기준 논문 PMID/DOI ≥2 + 대조 ③ 공변량 역할·근거"
+                 "(근거가 단변수 p값이면 FAIL) ④ 보정 전·보정 후 추정값 + 해석 ⑤ 민감도마다 겨냥한 왜곡·종류, 관찰연구는 "
+                 "미측정(숨은) 교란 행 또는 생략 사유. 만드는 명령: design_card.py init <원고 폴더>"),
     dict(genres=["manuscript", "reading", "supplement", "brief", "text", "abstract", "letter"], name="register",
          path=_tool("manuscript_register.py"),
          # ⚠ 여기에 SOURCE.md 를 적어 두었었다 -- 이 도구는 위치인자가 «파일 하나»뿐이라

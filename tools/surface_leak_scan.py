@@ -413,7 +413,10 @@ def _abstract_of(raw, suffix):
         m = re.search(r"\\begin\{abstract\}(.*?)\\end\{abstract\}", raw, re.S)
         return m.group(1) if m else None
     if suffix == ".docx":                                            # raw = 문단 목록
-        stop = re.compile(r"^(keywords?|key words|introduction|background|서론|주요어|핵심어|1\.\s*introduction)\b", re.I)
+        # 키워드 줄은 앞머리로, 본문 절 제목은 «문단 전체»로 끊는다 — 구조화 초록 첫 문단 「Background/Objectives. …」를
+        # 절 제목으로 읽어 초록이 비던 것(2026-12-09 한 원고)
+        stop = re.compile(r"^(keywords?|key words|주요어|핵심어)\b"
+                          r"|^(1\.?\s*)?(introduction|background|서론)\s*[:.]?$", re.I)
         for i, (t, _st) in enumerate(raw):
             if re.fullmatch(r"(abstract|초록|국문\s?초록|요약)\s*[:.]?", t, re.I):
                 out = []

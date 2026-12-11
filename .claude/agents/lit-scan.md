@@ -91,10 +91,14 @@ model: opus
 
 1. `WebFetch` → 2. **브라우저 User-Agent를 단** `Invoke-WebRequest`(이것만으로 LWW·De Gruyter가
 열린다) → 3. **Crossref/OpenAlex API** → 4. **CDP 실제 Chrome**:
-```
-chrome.exe --remote-debugging-port=9222 --user-data-dir=<scratch> --no-first-run \
-           --no-default-browser-check --disable-blink-features=AutomationControlled <URL>
-# playwright: p.chromium.connect_over_cdp("http://127.0.0.1:9222")
+```python
+# ⛔ 크롬을 손으로 띄워 9222 에 바로 붙지 않는다 — 2026-09-08 남의 세션 크롬에 붙었다.
+#    상태 먼저:  python -X utf8 agent/tools/cdp_session.py status
+from cdp_session import session, borrow_tab
+with session() as port:                          # 포트를 먼저 찌르고, 남의 크롬이면 RuntimeError
+    with borrow_tab(port, URL) as (ctx, page):   # 내 탭 하나만 열고 닫는다
+        ...
+# 거부되면 새로 띄우지 말고 borrow_tab(9222, URL) 로 탭만 빌린다
 ```
 402/403/405/빈 응답은 대개 **페이월이 아니라 봇 차단**이다. OA 논문이면 로그인도 필요 없다.
 ⚠️ 콘솔 출력이 cp949로 죽는다 — 본문은 파일로 `encoding="utf-8"` 저장하고 파일을 읽어라.

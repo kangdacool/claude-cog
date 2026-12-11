@@ -79,8 +79,8 @@ Before writing any paragraph, check whether the content already appears in anoth
 ### Manuscript Version Control (NON-NEGOTIABLE)
 
 When a manuscript is rewritten for a different journal or undergoes a major model change:
-1. **ARCHIVE the old manuscript directory immediately** — move to `_archive/` or delete. Never leave two coexisting manuscript directories with different model runs.
-2. **Reassemble `manuscript_draft_*.md` after EVERY round of section-file edits.** Never leave the assembled draft stale.
+1. **Keep ONE live source in `manuscript/` — do not fork a new manuscript directory per journal.** Follow the venue/round scheme under Output Conventions (「받는 곳 하나 = 폴더 하나」): what was sent under the old journal or old model run is already frozen in `submission/<받는곳>_<YYMMDD>/r<N>_<YYMMDD>/`; the live source is edited in place and gets a new journal-format layer. Never leave two live manuscript source directories with different model runs for the same reader (only a different-reader version — 국문/영문 — has its own source).
+2. **Reassemble the build in `manuscript/` (`*_totale_<저널>_<날짜>`) after EVERY round of section-file edits.** Never leave the assembled draft stale.
 3. **Update the cover letter** after every substantive number change.
 4. **Before telling the user to send files for review**, verify that ALL files (text, tables, figures) come from the same directory and the same model run. Grep for key numbers (primary HR, mediation %, p-values) across all candidate files to confirm concordance.
 5. **Prefer sending a single assembled draft** rather than requiring the user to manually select 15+ files from the correct folder.
@@ -122,7 +122,7 @@ All references in any manuscript — whether existing or newly added — must un
 - **원고에 인쇄된 목록 문자열 그대로**를 등록값(Crossref·PubMed)과 맞춘다 — 제목, 저자 «전원», 연도.
   Pass 1 은 PMID/DOI 로 «논문»을 확인할 뿐 목록 문자열을 보지 않는다. 그 틈으로 T4 원고에서 장부가 EXISTS+CONTENT_OK 인
   문헌의 제목이 «존재하지 않는 제목»이었고(Fukuma 2023), 다른 문헌은 저자 6명 중 1명이 빠져 있었다(Manning 1987).
-- 검사 = `python agent/tools/audit.py <원고> --genre manuscript` (원문 대조기가 auto 로 돈다 — 파일 이름은 버전마다 바뀌니 진입점으로 부른다). 결함 0 이어야 넘긴다. 연구자가 «원문 없이 두기로 정한» 문헌만 `references/FULLTEXT_EXEMPT.txt` 에 적는다.
+- 검사 = `python -X utf8 agent/tools/audit.py <원고> --genre manuscript` (원문 대조기가 auto 로 돈다 — 파일 이름은 버전마다 바뀌니 진입점으로 부른다). 결함 0 이어야 넘긴다. 연구자가 «원문 없이 두기로 정한» 문헌만 `references/FULLTEXT_EXEMPT.txt` 에 적는다.
   ⚠ `.hwpx` 원고는 audit.py 가 report 장르로 잡는다 — `--genre manuscript` 로 돌리거나 빌드된 `.docx` 로 돌린다.
 
 ### Rules
@@ -199,7 +199,7 @@ presentation/<행사>_<발표일>/  ·  poster/<행사>_<발표일>/     덱·�
   폴더가 찾기 쉽다. 대신 그 폴더 README 에 「소스는 저작물, `*_totale_*` 는 재빌드 가능」을 적는다.
 - ⭐ **경로는 손으로 짜지 말고 `project_paths` 로 받는다**(2026-10-15) — `pp.manuscript_dir(root)` ·
   `pp.totale_path(root, tag, stamp)` · `pp.figures_dir(root)`. output/ 밑에 저작물을 두는 함수가 «없어»
-  빌더가 어긋날 수 없다. 새 프로젝트는 `python agent/tools/make_project.py <경로> [--deck --poster --submission]`
+  빌더가 어긋날 수 없다. 새 프로젝트는 `python -X utf8 agent/tools/make_project.py <경로> [--deck --poster --submission]`
   로 정본 뼈대를 만든다(끝에 레이아웃 자동 확인).
 - ⚠ **기존 프로젝트 이동은 폴더 `mv` 가 아니라 «참조 재작성과 함께».** `agent/tools/audit_project_layout.py <루트> --refs`
   가 위반과 «이동 전에 고칠 스크립트 줄»을 집어준다(그 줄 고치고 → 이동 → `run_all` 로 검증). 한 프로젝트씩.
@@ -241,7 +241,7 @@ When generating PowerPoint presentations with python-pptx:
 
 ### Figures and layout
 
-5. **Figures**: Embed actual figure files from `output/figures/` or `output/submission/`; verify paths exist before inserting
+5. **Figures**: Embed actual figure files from `output/figures/` (`pp.figures_dir(root)`) or the frozen package in top-level `submission/<받는곳>_<YYMMDD>/` — not `output/submission/` (저작물은 `output/` 밑에 두지 않는다); verify paths exist before inserting
 6. **Image sizing**: Use PIL to read image dimensions; fit within a bounding box that respects slide boundaries (`max_h = slide_height - top - 0.2`, `max_w = slide_width - left - 0.2`); preserve aspect ratio
 7. **Post-generation overflow check**: Programmatically verify all pictures fit within slide boundaries (`bottom = top + height < slide_height`); report any overflows before delivering
 
@@ -292,7 +292,7 @@ When referencing prior run times, resource usage, or results to estimate future 
 
 ## Compact Instructions (대화 요약을 쓸 때)
 
-2026-12-03 전공의코호트: 요약이 연구자 결정(실시기관 = 연구계획서 v1.4 값, 12-01 지시)을 «내가 임의로 바꾼 것»으로
+2026-12-03 한 코호트 연구: 요약이 연구자 결정(실시기관 = 연구계획서 값, 12-01 지시)을 «내가 임의로 바꾼 것»으로
 뒤집어 적었고, 다음 세션이 그 요약을 믿고 결정을 되돌렸다. 요약을 쓸 때:
 - **연구자 결정**은 따로 한 절에 «날짜 + 연구자 원문 인용»으로 적는다. 내 해석·실수와 같은 문단에 섞지 않는다.
 - **내 실수와 그 수리**는 다른 절에. 무엇이 «누구의 결정»이었는지 모르면 「출처 불명 — prompt_log.md 확인」이라 적는다.

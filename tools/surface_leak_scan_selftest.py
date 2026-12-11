@@ -68,8 +68,26 @@ def test_clean_docx_exits_empty():
         os.unlink(path)
 
 
+def test_structured_abstract_found():
+    """2026-12-09 한 원고: 첫 문단 「Background/Objectives. …」를 절 제목으로 읽어 초록이 비었다."""
+    path = make_docx(["Title", "Abstract", "Background/Objectives. We asked X.", "Results. Y rose.",
+                      "Introduction", "Body text."])
+    try:
+        hits = sls.scan_abstract(path)
+        assert not any("찾지 못했다" in h[1] for h in hits), "구조화 초록을 못 찾음: %r" % hits
+        bad = make_docx(["Abstract", "Background/Objectives. Notably, this is interesting.", "Introduction"])
+        try:
+            assert sls.scan_abstract(bad), "구조화 초록 안의 위반을 못 잡음"
+        finally:
+            os.unlink(bad)
+        print("PASS: test_structured_abstract_found")
+    finally:
+        os.unlink(path)
+
+
 if __name__ == "__main__":
     test_does_not_crash_and_finds_paragraph_hit()
     test_finds_table_cell_hit()
     test_clean_docx_exits_empty()
+    test_structured_abstract_found()
     print("\nALL PASS")

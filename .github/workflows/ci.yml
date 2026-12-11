@@ -68,7 +68,8 @@ jobs:
           import re, sys
           from pathlib import Path
           LEAK = re.compile(
-              r"(?<![A-Za-z])[A-Za-z]:[\\/]|[\\/]onedrive[\\/]|교수님|센터장|병록번호|주민등록",
+              r"(?<![A-Za-z])[A-Za-z]:[\\/]|[\\/]onedrive[\\/]|교수님|센터장|병록번호|주민등록"
+              r"|\b01[016-9]-\d{3,4}-\d{4}\b|\+82-10-\d|@snu\.ac\.kr",
               re.IGNORECASE)
           OK = re.compile(r"C:\\(Windows|Program Files)|noleak", re.IGNORECASE)
           hits = []

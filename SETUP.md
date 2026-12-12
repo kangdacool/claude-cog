@@ -1,8 +1,8 @@
 # SETUP — 이 킷을 기계에 물리기
 
 ```powershell
-git clone https://github.com/kangdacool/claude-cog
-cd claude-cog
+git clone https://github.com/kangdacool/cog-open
+cd cog-open
 pwsh -File install.ps1 -WhatIf     # 무엇이 바뀌는지만 본다
 pwsh -File install.ps1             # 묻고 적용 (-Force 면 안 묻는다)
 ```

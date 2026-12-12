@@ -8,7 +8,7 @@
 _The working Claude Code setup of a research lab: the operating guide, the hooks that
 enforce it, the audit tools that check the output, and a one-command installer._
 
-[![CI](https://github.com/kangdacool/claude-cog/actions/workflows/ci.yml/badge.svg)](https://github.com/kangdacool/claude-cog/actions/workflows/ci.yml)
+[![CI](https://github.com/kangdacool/cog-open/actions/workflows/ci.yml/badge.svg)](https://github.com/kangdacool/cog-open/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Works with](https://img.shields.io/badge/agents-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20Cursor%20%C2%B7%20Gemini-orange)
@@ -36,8 +36,8 @@ enforce it, the audit tools that check the output, and a one-command installer._
 ## 설치
 
 ```powershell
-git clone https://github.com/kangdacool/claude-cog
-cd claude-cog
+git clone https://github.com/kangdacool/cog-open
+cd cog-open
 pwsh -File install.ps1 -WhatIf     # 무엇이 바뀌는지만 본다
 pwsh -File install.ps1             # 묻고 적용
 ```

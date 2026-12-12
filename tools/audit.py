@@ -588,6 +588,13 @@ REGISTRY = [
          path=_tool("audit_display_items_v2.py"), auto=True,
          catches="표·그림 번호가 «본문 첫 인용 순서»와 어긋남 · 인용되지 않은 고아 표시물 · "
                  "표시물이 없는 유령 인용 · 결번. 각주가 그 문서의 형제들보다 튀는 것은 [의심]"),
+    # 2026-12-12 한 사망 코호트 원고의 피드백 쌍: display_items 는 «원고 전체» 순서만 봐서, 연구자가 종이에서 짚은
+    #   «절 안» 순서·연이은 문장의 같은 표·고찰 두 곳의 같은 표·「To limit reverse causation」을 못 봤다.
+    #   지적받은 판 소스에서 5건, 고친 판 소스에서 0건으로 시험했다.
+    dict(genres=["manuscript"], name="citation_rhythm",
+         path=_tool("audit_citation_rhythm.py"), auto=True, no_ext=[".hwpx", ".pptx", ".pdf", ".tex"],
+         catches="연이은 두 문장의 같은 표 인용 · 고찰 다른 문단의 같은 표 · 결과 절 안의 첫 인용 순서 · "
+                 "목적절의 성취 동사(To limit/rule out …) [의심] · 가정 검정 결과 문장 없음 · 보고지침 선언문 [참고]"),
     # ⛔ 2026-10-09 연구실 규칙: 사람이 피드백하기 직전·투고 직전에는 참고문헌 «원문»이 프로젝트에 있어야
     #   한다. 2-pass 장부가 EXISTS+CONTENT_OK 인 문헌의 «인쇄된 제목»이 존재하지 않는 제목이었다(T4 Fukuma).
     #   네트워크(Crossref·PubMed)를 쓰지만 references/_registry_cache.json 에 캐시한다.
